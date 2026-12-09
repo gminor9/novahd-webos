@@ -306,6 +306,97 @@ async function main() {
   await press(KEYS.BACK, 300);
   await press(KEYS.BACK, 600);
 
+  console.log('Audio language');
+  const lk = await page.evaluate(() => ['English', 'eng', 'en-US', 'Hindi (Dubbed)', 'hin', 'Tamil', 'ta', '', 'Original', 'pt-BR', 'Latino', 'English 5.1'].map(window.NovaTV.langKey).join(','));
+  ok(lk === 'english,english,english,hindi,hindi,tamil,tamil,original,original,ptbr,latino,english', 'language labels map to audio keys (' + lk + ')');
+  const srcText = () => page.$eval('.ntv-osd-src', (e) => e.textContent);
+  const playing = (t) => page.waitForFunction((min) => { const v = document.querySelector('.ntv-video'); return v && !v.paused && v.currentTime > min; }, t || 1.5, { timeout: 30000 });
+  const playHero = async () => { await press(KEYS.RED, 300); await press(KEYS.DOWN, 300); await press(KEYS.ENTER, 400); };
+  const leavePlayer = async () => { await press(KEYS.BACK, 300); await press(KEYS.BACK, 600); };
+  const openControl = async (label) => {
+    await press(KEYS.DOWN, 300);
+    if (/ntv-osd-bar/.test((await focused()).cls)) await press(KEYS.DOWN, 300);
+    let g = 0;
+    while ((await focused()).text !== label && g++ < 8) await press(KEYS.RIGHT, 200);
+    while ((await focused()).text !== label && g++ < 16) await press(KEYS.LEFT, 200);
+    await press(KEYS.ENTER, 500);
+  };
+  const menuItems = () => page.$$eval('.ntv-layer.is-open .ntv-menu-item', (l) => l.map((e) => (e.classList.contains('is-active') ? '*' : '') + e.textContent));
+  const choose = async (re) => {
+    let g = 0;
+    while (!re.test((await focused()).text) && g++ < 8) await press(KEYS.DOWN, 150);
+    while (!re.test((await focused()).text) && g++ < 16) await press(KEYS.UP, 150);
+    await press(KEYS.ENTER, 500);
+  };
+  const waitSrc = (re) => page.waitForFunction((s) => new RegExp(s).test(document.querySelector('.ntv-osd-src').textContent), re.source, { timeout: 30000 });
+  const player = (fn) => page.evaluate('(' + fn + ')(NovaTV.app.stack[NovaTV.app.stack.length - 1])');
+  await setMode('sources=dubs');
+  await playHero();
+  await playing();
+  let src = await srcText();
+  ok(/Hydra/.test(src) && /English/.test(src), 'regional dubs listed first by the API are skipped: English plays (' + src + ')');
+  const servers0 = await player((p) => p.sources.map((s) => s.name + ':' + (s.language || '')).join(' '));
+  ok(servers0 === 'Broken:English Hydra:English Viper:Tamil Wolf:Hindi', 'servers sorted English first, dubs last (' + servers0 + ')');
+  ok(await player((p) => p.failed[0] === 1 && p.index === 1), 'the failed English server falls over to the next English one, not to a dub');
+  await openControl('Audio');
+  let items = await menuItems();
+  ok(items.length === 4 && /^\*English · 2 servers/.test(items[0]) && /^Tamil \(dub\) · 1 server/.test(items[1]) && /^Hindi \(dub\)/.test(items[2]) && /^Spanish \(dub\) · on request/.test(items[3]),
+    'Audio menu lists English (active), then dubs and on-request dubs (' + items.join(' | ') + ')');
+  await shot('05-audio-menu.png');
+  await choose(/^Hindi/);
+  await waitSrc(/Wolf.*Hindi dub/);
+  await playing();
+  ok(true, 'picking Hindi switches to the Hindi server, labelled as a dub (' + (await srcText()) + ')');
+  await openControl('Servers');
+  items = await menuItems();
+  ok(items.length === 4 && /^Broken.*English.*failed/.test(items[0]) && /^Hydra.*English/.test(items[1]) && /^Viper.*Tamil dub/.test(items[2]) && /^\*Wolf.*Hindi dub/.test(items[3]),
+    'Servers menu: English servers first, dubs last and labelled, failed server marked (' + items.join(' | ') + ')');
+  await shot('06-servers-menu.png');
+  await press(KEYS.BACK, 400);
+  await openControl('Audio');
+  await choose(/^Spanish/);
+  await waitSrc(/Nova dub/);
+  await playing();
+  src = await srcText();
+  let st = await (await fetch(`http://127.0.0.1:${PORT}/__stats`)).json();
+  ok(st.dubRequests.indexOf('es1') >= 0 && /Nova dub/.test(src) && /Spanish dub/.test(src), 'on-request Spanish dub fetched from /api/sources/dub and played (' + src + ')');
+  await leavePlayer();
+
+  await setMode('sources=dubonly');
+  await playHero();
+  await waitSrc(/Nova dub/);
+  await playing();
+  src = await srcText();
+  st = await (await fetch(`http://127.0.0.1:${PORT}/__stats`)).json();
+  ok(st.dubRequests.indexOf('en1') >= 0 && /Nova dub/.test(src) && /English/.test(src), 'only dubs returned: the English on-request dub is requested automatically (' + src + ')');
+  await leavePlayer();
+
+  await setMode('sources=multiaudio');
+  await playHero();
+  await playing();
+  const at = await player((p) => { const h = p.hls; return h && { n: h.audioTracks.length, cur: h.audioTracks[h.audioTrack] && h.audioTracks[h.audioTrack].lang, def: h.audioTracks.filter((t) => t.default).map((t) => t.lang).join() }; });
+  ok(at && at.n === 2 && at.def === 'hin' && at.cur === 'eng', 'multi-audio HLS with a Hindi DEFAULT track switches to English (' + JSON.stringify(at) + ')');
+  await openControl('Audio');
+  items = await menuItems();
+  ok(/^Hindi/.test(items[0]) && /^\*English/.test(items[1]) && /this server/.test(items[1]), 'Audio menu lists the stream\'s tracks with English active (' + items.join(' | ') + ')');
+  await choose(/^Hindi/);
+  await page.waitForTimeout(1000);
+  ok(await player((p) => p.hls.audioTracks[p.hls.audioTrack].lang === 'hin'), 'picking the Hindi track switches hls.js audio');
+  await leavePlayer();
+
+  await press(KEYS.BLUE, 500);
+  ok(/Preferred audio/.test(await page.$eval('#ntv-setting-audio', (e) => e.textContent)) &&
+    (await page.$eval('#ntv-setting-audio .is-active', (e) => e.getAttribute('data-audio'))) === 'english', 'Settings > Preferred audio defaults to English');
+  await shot('07-settings-audio.png');
+  await page.evaluate(() => { const c = document.querySelector('#ntv-setting-audio [data-audio="hindi"]'); c.ntvAction(c); });
+  ok(await page.evaluate(() => localStorage.getItem('ntv_audio')) === '"hindi"', 'choosing Hindi is saved');
+  await setMode('sources=dubs');
+  await playHero();
+  await playing();
+  ok(/Wolf.*Hindi dub/.test(await srcText()), 'with Preferred audio = Hindi, the Hindi server plays first (' + (await srcText()) + ')');
+  await leavePlayer();
+  await page.evaluate(() => localStorage.removeItem('ntv_audio'));
+
   console.log('Low memory mode');
   await press(KEYS.RED, 800);
   const lm = await page.evaluate(() => {

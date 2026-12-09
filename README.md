@@ -66,6 +66,27 @@ Download `io.github.gminor9.novahd_<version>_all.ipk` from the
 The Magic Remote pointer works everywhere too. If the remote is in pointer mode (cursor visible or
 recently used), OK opens whatever has the focus ring, not what's under the cursor.
 
+## Audio language and servers
+
+NOVA returns every dub of a title at once. On many titles the Hindi, Tamil and other regional
+dubs come first in that list. The app chooses audio the way the website does:
+
+- It plays English (or the original-language track) by default. Dubbed servers are sorted last.
+- If a server fails, the next server in the **same language** is tried before any other language.
+- If a stream carries several audio tracks and marks a dub as the default, the English track is
+  selected instead.
+- If the site lists English only as an "on request" dub, it is requested automatically.
+
+In the player, press DOWN to show the controls:
+
+- **Audio** lists the languages available: the tracks in the current stream, other servers
+  grouped by language, and dubs available on request.
+- **Servers** lists every server with its quality, format and language. Dubs are labelled
+  "Hindi dub", "Tamil dub" and so on. Servers that already failed are marked.
+
+To change the default language, open **Settings > Preferred audio** (English, Original, Spanish,
+French, Hindi).
+
 ## Troubleshooting
 
 Press **Yellow** (or **Settings > Diagnostics**) to open the diagnostics overlay. It lists the app
@@ -92,9 +113,11 @@ The app therefore runs **on the site's origin with its own TV interface**:
    session and `nova_vid` visitor id.
 4. Playback uses a bundled **hls.js 1.5** (ES5 build). NOVA's HLS segments are MPEG-TS wrapped
    in a fake PNG header, so a custom fragment loader strips the wrapper before hls.js demuxes it.
-   This is also why the TV's native HLS player can't play these streams. Progressive MP4
-   sources are preferred when the site offers them. A source that errors or stalls fails over
-   to the next one.
+   This is also why the TV's native HLS player can't play these streams. Servers are ordered
+   like the site orders them, with the preferred audio language first (see
+   [Audio language and servers](#audio-language-and-servers)). Within a language, progressive MP4
+   comes before HLS, because it needs less memory on webOS 4.x. A server that errors or stalls
+   fails over to the next one in the same language.
 
 Watch progress, the last episode watched and "Continue watching" are stored locally on the TV.
 
@@ -108,7 +131,8 @@ Watch progress, the last episode watched and "Continue watching" are stored loca
   PNG-segment unwrapping and hls.js's MPEG-TS demuxing.
 - **Codecs:** H.264/AAC through Media Source Extensions works on webOS 4.4, which covers NOVA's
   HLS and MP4 streams. HEVC, AV1 and VP9 streams through MSE are generally not supported on
-  4.4. If a provider serves one, the player shows an error and you can pick another source.
+  4.4. Servers that declare such a codec are tried last. If one is played anyway, it fails over
+  to the next server.
 - **HLS** always goes through hls.js, because the PNG-wrapped segments can't be played by the
   native player on any webOS version.
 - **Cloudflare/Turnstile:** if the site shows a "verify you are human" page, use the Magic Remote
