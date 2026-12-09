@@ -114,6 +114,16 @@ Watch progress, the last episode watched and "Continue watching" are stored loca
 - **Cloudflare/Turnstile:** if the site shows a "verify you are human" page, use the Magic Remote
   pointer to tick the box; the TV UI loads once it passes. Turnstile's support for Chromium 53
   isn't guaranteed. If the challenge never passes on a 4.4 TV, the site can't be used there.
+- **Low memory mode** (Settings, on by default) keeps the app light on 4.x TVs. It uses:
+  - small TMDB image sizes (`w185` posters, `w300` wide art, a `w780` hero, no backdrop on title pages);
+  - posters that load only near the screen and are released when far away or on a hidden screen;
+  - paged Movies/Series/Search grids instead of endless lists, and rows of at most 12 cards;
+  - title pages that drop their DOM while the player covers them;
+  - a short hls.js buffer (about 12 s ahead, 10 s behind, at most 20 MB);
+  - no transitions, focus scaling or blurred shadows.
+
+  In Chromium 53, a long session ends with about 94% fewer decoded image pixels, half the DOM
+  nodes and about 30% less renderer memory than v1.0.0 (`test/measure-memory-c53.js`).
 - 4K, HDR and Dolby Vision aren't available, since streams are played through MSE in the browser
   engine.
 
@@ -137,6 +147,7 @@ npm run build        # dist/ (app + user script)
 npm run check        # Chromium 53 / ES5 compatibility checks
 node test/e2e.js     # end-to-end test in Chrome against test/mock-server.js (needs ffmpeg)
 CHROMIUM53=/path/to/chrome-linux/chrome node test/e2e-chromium53.js   # same, in Chromium 53
+CHROMIUM53=/path/to/chrome node test/measure-memory-c53.js           # memory profile of a long session
 node scripts/package.js   # out/io.github.gminor9.novahd_<version>_all.ipk
 node scripts/gen-repo.js  # out/repo/ (Homebrew Channel index)
 ```

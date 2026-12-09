@@ -18,6 +18,17 @@ var KEY = {
 var IMG = 'https://image.tmdb.org/t/p/';
 var ROOT_ID = 'ntv-root';
 
+// Low memory mode (default on): smaller TMDB image sizes, images released when off
+// screen, paged grids instead of endless ones, hidden screens drop their DOM, small
+// video buffers and no decorative effects. webOS 4.x TVs have very little RAM.
+var LOWMEM = (function () {
+  try { var v = localStorage.getItem('ntv_lowmem'); return v == null ? true : JSON.parse(v) !== false; } catch (e) { return true; }
+})();
+var SIZE = LOWMEM
+  ? { poster: 'w185', wide: 'w300', still: 'w185', hero: 'w780', detailPoster: 'w342', backdrop: null }
+  : { poster: 'w342', wide: 'w780', still: 'w300', hero: 'w1280', detailPoster: 'w342', backdrop: 'w1280' };
+var ROW_MAX = LOWMEM ? 12 : 18;
+
 /* ------------------------------------------------------------------ utils */
 
 function $(sel, root) { return (root || document).querySelector(sel); }
@@ -61,7 +72,7 @@ var dbg = {
     var d = new Date();
     var t = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
     this.entries.push({ t: t, kind: kind, msg: String(msg).slice(0, 400) });
-    if (this.entries.length > 80) this.entries.shift();
+    if (this.entries.length > (LOWMEM ? 50 : 80)) this.entries.shift();
     if (this.panel) this.render();
   },
   toggle: function () {
@@ -124,7 +135,44 @@ function typeOf(item) {
   if (item.type === 'movie') return 'movie';
   return item.firstAirDate || item.seasons ? 'show' : 'movie';
 }
-function img(path, size) { return path ? IMG + size + path : ''; }
+function img(path, size) { return path && size ? IMG + size + path : ''; }
+
+/* ---------------------------------------------------------- image budget */
+
+// Images are created without src and loaded by a sweep once they are near the screen.
+// In low memory mode the sweep also drops the src of images that are far away or in a
+// hidden screen, so the decoder can release their bitmaps.
+var lazy = {
+  timer: null,
+  loaded: 0,
+  make: function (src, cls) {
+    var im = el('img', 'ntv-lazy' + (cls ? ' ' + cls : ''));
+    im.alt = '';
+    im.setAttribute('data-src', src);
+    lazy.schedule();
+    return im;
+  },
+  schedule: function () {
+    if (lazy.timer) return;
+    lazy.timer = setTimeout(function () { lazy.timer = null; safely('image sweep', lazy.sweep); }, 120);
+  },
+  sweep: function () {
+    var list = document.getElementsByClassName('ntv-lazy');
+    var vw = window.innerWidth, vh = window.innerHeight, n = 0;
+    for (var i = 0; i < list.length; i++) {
+      var im = list[i], r = im.getBoundingClientRect(), shown = r.width > 0 || r.height > 0;
+      var near = shown && r.right > -vw * 0.5 && r.left < vw * 1.5 && r.bottom > -vh * 0.5 && r.top < vh * 1.6;
+      var has = im.hasAttribute('src');
+      if (near && !has) { im.style.visibility = ''; im.src = im.getAttribute('data-src'); has = true; }
+      else if (LOWMEM && has && !near) {
+        var far = !shown || r.right < -vw * 1.5 || r.left > vw * 2.5 || r.bottom < -vh * 1.5 || r.top > vh * 2.5;
+        if (far) { im.removeAttribute('src'); has = false; }
+      }
+      if (has) n++;
+    }
+    lazy.loaded = n;
+  }
+};
 
 function uuid() {
   var s = '', i, r;
@@ -339,6 +387,7 @@ var nav = {
     var row = closest(target, 'ntv-row');
     if (row && row.id) this.rowMemory[row.id] = target;
     this.reveal(target);
+    lazy.schedule();
     var fn = target.ntvOnFocus;
     if (fn) fn(target);
   },
@@ -495,6 +544,7 @@ var app = {
     this.stack.push(view);
     if (view.onShow) view.onShow();
     nav.ensure();
+    lazy.schedule();
   },
 
   replaceTop: function (view) {
@@ -515,6 +565,7 @@ var app = {
     if (v.onShow) v.onShow();
     if (v.lastFocus && v.node.contains(v.lastFocus)) nav.focus(v.lastFocus, { noKeyboard: true });
     else nav.ensure();
+    lazy.schedule();
     return true;
   },
 
@@ -565,12 +616,9 @@ function card(item, opts) {
   opts = opts || {};
   var c = el('div', 'ntv-card' + (opts.wide ? ' ntv-card-wide' : ''));
   var art = el('div', 'ntv-card-art');
-  var src = opts.wide ? img(item.backdropPath || item.posterPath, 'w780') : img(item.posterPath, 'w342');
+  var src = opts.wide ? img(item.backdropPath, SIZE.wide) || img(item.posterPath, SIZE.poster) : img(item.posterPath, SIZE.poster);
   if (src) {
-    var im = el('img');
-    im.src = src;
-    im.alt = '';
-    art.appendChild(im);
+    art.appendChild(lazy.make(src));
   } else {
     art.appendChild(el('span', 'ntv-card-noart', titleOf(item)));
   }
@@ -584,6 +632,7 @@ function card(item, opts) {
   sub.push(typeOf(item) === 'show' ? 'Series' : 'Movie');
   meta.appendChild(el('div', 'ntv-card-sub', sub.join(' \u00b7 ')));
   c.appendChild(meta);
+  c.setAttribute('data-ntv-key', 'card-' + typeOf(item) + '-' + item.tmdbId);
   return focusable(c, function () { openDetail(item); });
 }
 
@@ -594,7 +643,7 @@ function row(title, items, opts) {
   r.appendChild(el('h2', 'ntv-row-title', title));
   var scroller = el('div', 'ntv-hscroll');
   var track = el('div', 'ntv-track');
-  for (var i = 0; i < items.length; i++) {
+  for (var i = 0; i < items.length && i < ROW_MAX; i++) {
     track.appendChild(card(items[i], { wide: opts && opts.wide, rank: opts && opts.ranked ? i + 1 : 0 }));
   }
   scroller.appendChild(track);
@@ -666,7 +715,16 @@ MainView.prototype.show = function (name) {
     return;
   }
   for (var k in this.tabs) if (this.tabs.hasOwnProperty(k)) this.tabs[k].classList.toggle('is-active', k === name);
-  if (this.active && this.cache[this.active]) this.cache[this.active].node.classList.add('is-hidden');
+  var prev = this.active && this.cache[this.active];
+  if (prev) {
+    if (LOWMEM && this.active !== 'home') {
+      if (prev.destroy) prev.destroy();
+      if (prev.node.parentNode) prev.node.parentNode.removeChild(prev.node);
+      delete this.cache[this.active];
+    } else {
+      prev.node.classList.add('is-hidden');
+    }
+  }
   this.active = name;
   var pane = this.cache[name];
   if (!pane) {
@@ -678,6 +736,7 @@ MainView.prototype.show = function (name) {
   pane.node.classList.remove('is-hidden');
   this.body.scrollTop = 0;
   nav.focus(this.tabs[name], { noKeyboard: true });
+  lazy.schedule();
 };
 
 MainView.prototype.onBack = function () {
@@ -730,7 +789,7 @@ HomePane.prototype.render = function (p, err) {
 function hero(item) {
   var h = el('section', 'ntv-hero');
   var bg = el('div', 'ntv-hero-bg');
-  bg.style.backgroundImage = 'url("' + img(item.backdropPath, 'w1280') + '")';
+  bg.appendChild(lazy.make(img(item.backdropPath, SIZE.hero)));
   h.appendChild(bg);
   var info = el('div', 'ntv-hero-info');
   info.appendChild(el('div', 'ntv-hero-kicker', (typeOf(item) === 'show' ? 'Series' : 'Movie') + (yearOf(item) ? ' \u00b7 ' + yearOf(item) : '')));
@@ -780,28 +839,48 @@ BrowsePane.prototype.setSort = function (s) {
   this.page = 0;
   this.loadMore();
 };
-BrowsePane.prototype.loadMore = function () {
-  var self = this, page = this.page + 1;
+BrowsePane.prototype.loadMore = function (target) {
+  var self = this, page = target || this.page + 1, sort = this.sort;
   clearNode(this.more);
   this.more.appendChild(spinner());
-  api.get('/api/' + this.kind + '?page=' + page + '&sort=' + this.sort, function (err, data) {
+  api.get('/api/' + this.kind + '?page=' + page + '&sort=' + sort, function (err, data) {
+    if (self.destroyed || sort !== self.sort) return;
     clearNode(self.more);
-    if (err) { self.more.appendChild(errorBox(err, function () { self.loadMore(); })); return; }
-    var items = (data && data.results) || [];
+    if (err) { self.more.appendChild(errorBox(err, function () { self.loadMore(page); })); return; }
     self.page = page;
     self.totalPages = (data && data.totalPages) || 1;
-    var firstNew = null;
-    for (var i = 0; i < items.length; i++) {
-      var c = card(items[i]);
-      if (!firstNew) firstNew = c;
-      self.grid.appendChild(c);
-    }
-    if (self.page < self.totalPages && items.length) {
-      self.more.appendChild(button('Load more', function () { self.loadMore(); }));
-    }
-    if (page > 1 && firstNew) nav.focus(firstNew);
+    fillGrid(self, (data && data.results) || [], page, self.totalPages, function (n) { self.loadMore(n); }, 'Load more');
   });
 };
+BrowsePane.prototype.destroy = function () { this.destroyed = true; };
+
+// Appends a page of cards, or in low memory mode replaces the grid with that page and
+// offers previous/next buttons, so a long browse never piles up hundreds of cards.
+function fillGrid(pane, items, page, total, go, moreLabel) {
+  var grid = pane.grid, more = pane.more, firstNew = null;
+  var fromControls = !!(nav.current && more.contains(nav.current));
+  if (LOWMEM) clearNode(grid);
+  for (var i = 0; i < items.length; i++) {
+    var c = card(items[i]);
+    if (!firstNew) firstNew = c;
+    grid.appendChild(c);
+  }
+  clearNode(more);
+  if (LOWMEM) {
+    if (page > 1) more.appendChild(button('\u25C0  Previous page', function () { go(page - 1); }));
+    if (total > 1) more.appendChild(el('span', 'ntv-page-label', 'Page ' + page + ' of ' + total));
+    if (page < total && items.length) more.appendChild(button('Next page  \u25B6', function () { go(page + 1); }));
+    if (page > 1 || fromControls) {
+      var scroller = closest(grid, 'ntv-vscroll');
+      if (scroller) scroller.scrollTop = 0;
+      if (firstNew) nav.focus(firstNew);
+    }
+  } else {
+    if (page < total && items.length) more.appendChild(button(moreLabel, function () { go(page + 1); }));
+    if (page > 1 && firstNew) nav.focus(firstNew);
+  }
+  lazy.schedule();
+}
 
 function SearchPane() {
   var self = this;
@@ -841,16 +920,16 @@ SearchPane.prototype.run = function (page) {
   this.more.appendChild(spinner());
   this.status.textContent = 'Searching for \u201c' + q + '\u201d\u2026';
   api.get('/api/search?search=' + encodeURIComponent(q) + '&page=' + page, function (err, data) {
-    if (q !== self.query) return;
+    if (self.destroyed || q !== self.query) return;
     clearNode(self.more);
     if (err) { self.more.appendChild(errorBox(err, function () { self.run(page); })); return; }
     var items = (data && data.results) || [];
     var total = (data && (data.totalCount || data.totalResults)) || items.length;
     self.status.textContent = total ? total + ' results for \u201c' + q + '\u201d' : 'No results for \u201c' + q + '\u201d';
-    for (var i = 0; i < items.length; i++) self.grid.appendChild(card(items[i]));
-    if (data && page < (data.totalPages || 1)) self.more.appendChild(button('More results', function () { self.run(page + 1); }));
+    fillGrid(self, items, page, (data && data.totalPages) || 1, function (n) { self.run(n); }, 'More results');
   });
 };
+SearchPane.prototype.destroy = function () { this.destroyed = true; clearTimeout(this.timer); };
 
 function SettingsPane() {
   this.node = el('div', 'ntv-pane ntv-settings');
@@ -893,6 +972,16 @@ function SettingsPane() {
     toast('Watch history cleared');
   }));
   list.appendChild(clearRow);
+  var memRow = el('div', 'ntv-setting ntv-row');
+  memRow.id = 'ntv-setting-lowmem';
+  memRow.appendChild(el('span', 'ntv-setting-label', 'Low memory mode'));
+  memRow.appendChild(button(LOWMEM ? 'On' : 'Off', function () {
+    lsSet('ntv_lowmem', !LOWMEM);
+    toast('Low memory mode ' + (LOWMEM ? 'off' : 'on') + '. Reloading\u2026');
+    setTimeout(function () { location.reload(); }, 600);
+  }));
+  memRow.appendChild(el('span', 'ntv-setting-note', 'Smaller images, paged lists, small video buffer. Recommended on webOS 4.x.'));
+  list.appendChild(memRow);
   var diagRow = el('div', 'ntv-setting ntv-row');
   diagRow.id = 'ntv-setting-diag';
   diagRow.appendChild(el('span', 'ntv-setting-label', 'Troubleshooting'));
@@ -948,6 +1037,7 @@ function DetailView(item) {
   this.item = item;
   this.type = typeOf(item);
   this.node = el('div', 'ntv-detail ntv-vscroll');
+  this.destroyed = false;
   this.render(item, true);
   var self = this;
   safely('loading title', function () { self.load(); });
@@ -955,6 +1045,7 @@ function DetailView(item) {
 DetailView.prototype.load = function () {
   var self = this;
   api.get('/api/' + (this.type === 'show' ? 'shows' : 'movies') + '/' + this.item.tmdbId, function (err, data) {
+    if (self.destroyed) return;
     if (err || !data || typeof data !== 'object') {
       if (!self.data) {
         self.renderError(err);
@@ -966,7 +1057,7 @@ DetailView.prototype.load = function () {
     if (data.tmdbId == null) data.tmdbId = self.item.tmdbId;
     if (!data.type) data.type = self.item.type;
     self.data = data;
-    if (app.stack[app.stack.length - 1] !== self) { self.render(data, false); return; }
+    if (app.stack[app.stack.length - 1] !== self) { if (!self.released) self.render(data, false); return; }
     var keep = nav.current && nav.current.getAttribute('data-ntv-key');
     self.render(data, false);
     var again = keep && $('[data-ntv-key="' + keep + '"]', self.node);
@@ -974,9 +1065,10 @@ DetailView.prototype.load = function () {
     if (again) nav.focus(again, { noKeyboard: true }); else nav.ensure();
   });
   api.get('/api/recommendations?type=' + this.type + '&tmdbId=' + this.item.tmdbId, function (err, data) {
+    if (self.destroyed) return;
     var items = (!err && data && (data.results || (Array.isArray(data) ? data : null))) || [];
-    self.recs = items.slice(0, 18);
-    if (self.recs.length && self.recsSlot) {
+    self.recs = items.slice(0, ROW_MAX);
+    if (self.recs.length && self.recsSlot && !self.released) {
       clearNode(self.recsSlot);
       self.recsSlot.appendChild(row('More like this', self.recs));
     }
@@ -991,14 +1083,10 @@ DetailView.prototype.render = function (d, partial) {
   var self = this, node = this.node;
   clearNode(node);
   var bg = el('div', 'ntv-detail-bg');
-  if (d.backdropPath) bg.style.backgroundImage = 'url("' + img(d.backdropPath, 'w1280') + '")';
+  if (d.backdropPath && SIZE.backdrop) bg.appendChild(lazy.make(img(d.backdropPath, SIZE.backdrop)));
   node.appendChild(bg);
   var top = el('div', 'ntv-detail-top');
-  if (d.posterPath) {
-    var poster = el('img', 'ntv-detail-poster');
-    poster.src = img(d.posterPath, 'w342');
-    top.appendChild(poster);
-  }
+  if (d.posterPath) top.appendChild(lazy.make(img(d.posterPath, SIZE.detailPoster), 'ntv-detail-poster'));
   var info = el('div', 'ntv-detail-info');
   info.appendChild(el('h1', 'ntv-detail-title', titleOf(d)));
   var meta = [];
@@ -1102,7 +1190,7 @@ DetailView.prototype.renderSeasons = function (wrap, d) {
       var aired = !ep.airDate || new Date(ep.airDate).getTime() <= now;
       var e = el('div', 'ntv-episode' + (aired ? '' : ' is-upcoming'));
       var art = el('div', 'ntv-episode-art');
-      if (ep.stillPath) { var im = el('img'); im.src = img(ep.stillPath, 'w300'); art.appendChild(im); }
+      if (ep.stillPath) art.appendChild(lazy.make(img(ep.stillPath, SIZE.still)));
       var p = progressFor('show:' + d.tmdbId + ':' + season.seasonNumber + ':' + ep.episodeNumber);
       if (p && p.d) {
         var bar = el('div', 'ntv-episode-progress');
@@ -1130,14 +1218,25 @@ DetailView.prototype.renderSeasons = function (wrap, d) {
   wrap.appendChild(list);
 };
 DetailView.prototype.onShow = function () {
-  // Refresh resume labels after returning from the player.
-  if (this.data) {
-    var keep = nav.current && nav.current.getAttribute('data-ntv-key');
-    this.render(this.data, false);
-    var again = keep && $('[data-ntv-key="' + keep + '"]', this.node);
-    if (again) this.lastFocus = again;
-  }
+  // Re-render to refresh resume labels after the player (and to rebuild a released page).
+  var keep = this.focusKey || (this.lastFocus && this.lastFocus.getAttribute && this.lastFocus.getAttribute('data-ntv-key'));
+  this.released = false;
+  this.focusKey = null;
+  if (this.data) this.render(this.data, false);
+  else if (!this.node.firstChild) this.render(this.item, true);
+  var again = keep && $('[data-ntv-key="' + keep + '"]', this.node);
+  if (again) this.lastFocus = again;
 };
+// A title page under the player or another title page keeps only its data.
+DetailView.prototype.onHide = function () {
+  if (!LOWMEM) return;
+  this.focusKey = this.lastFocus && this.lastFocus.getAttribute && this.lastFocus.getAttribute('data-ntv-key');
+  this.lastFocus = null;
+  this.recsSlot = null;
+  this.released = true;
+  clearNode(this.node);
+};
+DetailView.prototype.onDestroy = function () { this.destroyed = true; };
 
 /* ---------------------------------------------------------------- progress */
 
@@ -1163,7 +1262,7 @@ function rememberHistory(item, type) {
     backdropPath: item.backdropPath, releaseDate: item.releaseDate || item.firstAirDate, voteAverage: item.voteAverage
   };
   var out = [slim];
-  for (var i = 0; i < hist.length && out.length < 30; i++) {
+  for (var i = 0; i < hist.length && out.length < ROW_MAX; i++) {
     if (!(hist[i].tmdbId === slim.tmdbId && hist[i].type === type)) out.push(hist[i]);
   }
   lsSet('ntv_history', out);
@@ -1348,7 +1447,12 @@ function PlayerView(opts) {
   rememberHistory(this.item, opts.type);
   if (opts.type === 'show') {
     var last = lsGet('ntv_lastep', {});
-    last[opts.tmdbId] = { season: opts.season, episode: opts.episode };
+    last[opts.tmdbId] = { season: opts.season, episode: opts.episode, at: Date.now() };
+    var ids = Object.keys(last);
+    if (ids.length > 100) {
+      ids.sort(function (a, b) { return (last[a].at || 0) - (last[b].at || 0); });
+      for (var i = 0; i < ids.length - 100; i++) delete last[ids[i]];
+    }
     lsSet('ntv_lastep', last);
   }
 }
@@ -1364,8 +1468,9 @@ PlayerView.prototype.bindVideo = function () {
   });
   on('pause', function () { self.playBtn.textContent = '\u25B6'; self.showOsd(true); self.persist(); });
   on('waiting', function () { self.armStall(25000); });
-  on('timeupdate', function () { self.updateBar(); self.renderCue(); });
-  on('progress', function () { self.updateBar(); });
+  // The bar is only drawn while the OSD is visible; showOsd() refreshes it.
+  on('timeupdate', function () { if (self.osdVisible()) self.updateBar(); self.renderCue(); });
+  on('progress', function () { if (self.osdVisible()) self.updateBar(); });
   on('loadedmetadata', function () {
     var p = self.opts.startOver ? null : progressFor(self.key);
     if (p && !self.resumed) {
@@ -1433,9 +1538,16 @@ PlayerView.prototype.armStall = function (ms) {
   this.stallTimer = setTimeout(function () { self.fail('stall'); }, ms);
 };
 
+// Fully releases the decoder, MediaSource and buffered segments.
 PlayerView.prototype.teardownMedia = function () {
-  if (this.hls) { try { this.hls.destroy(); } catch (e) { /* ignore */ } this.hls = null; }
-  try { this.video.removeAttribute('src'); this.video.load(); } catch (e2) { /* ignore */ }
+  var v = this.video;
+  try { v.pause(); } catch (e0) { /* ignore */ }
+  if (this.hls) {
+    try { this.hls.stopLoad(); this.hls.detachMedia(); } catch (e1) { /* ignore */ }
+    try { this.hls.destroy(); } catch (e) { /* ignore */ }
+    this.hls = null;
+  }
+  try { v.removeAttribute('src'); v.load(); } catch (e2) { /* ignore */ }
 };
 
 PlayerView.prototype.play = function (i, keepTime) {
@@ -1458,7 +1570,15 @@ PlayerView.prototype.play = function (i, keepTime) {
   }
   var Hls = isHlsSource(s) ? getHls() : null;
   if (Hls && Hls.isSupported()) {
-    var hls = new Hls({
+    var hls = new Hls(LOWMEM ? {
+      maxBufferLength: 12,
+      maxMaxBufferLength: 20,
+      maxBufferSize: 20 * 1000 * 1000,
+      backBufferLength: 10,
+      capLevelToPlayerSize: true,
+      enableWorker: true,
+      fLoader: makeFragLoader(Hls.DefaultConfig.loader)
+    } : {
       maxBufferLength: 30,
       maxMaxBufferLength: 60,
       backBufferLength: 30,
@@ -1522,6 +1642,7 @@ PlayerView.prototype.showOsd = function (sticky) {
   if (!this.osdVisible() && app.stack[app.stack.length - 1] === this && !$('.ntv-layer.is-open')) nav.focus(this.bar);
   this.osd.classList.add('is-visible');
   this.node.classList.add('osd-on');
+  this.updateBar();
   clearTimeout(this.osdTimer);
   if (!sticky) this.bumpOsd();
 };
@@ -1727,6 +1848,10 @@ PlayerView.prototype.onDestroy = function () {
   clearTimeout(this.stallTimer);
   clearInterval(this.saveTimer);
   this.teardownMedia();
+  this.cues = null;
+  clearNode(this.subsLayer);
+  this.sources = [];
+  this.subtitles = [];
 };
 
 /* -------------------------------------------------------------- input wiring */
@@ -1890,6 +2015,38 @@ function blockSiteScripts() {
   mo.observe(document.documentElement || document, { childList: true, subtree: true });
   // Ad networks open pop-unders from click handlers; nothing in this UI needs window.open.
   try { window.open = function () { return null; }; } catch (e) { /* ignore */ }
+  return mo;
+}
+
+// Everything the site left in the document: preloads, icons, manifest, noscript/template
+// blocks, meta refreshes and stray iframes. Also drops a service worker or caches a
+// previous visit may have installed, which would otherwise keep the site's assets around.
+function purgeSiteLeftovers() {
+  var junk = $all('link:not([data-ntv]), noscript, template, iframe:not([data-ntv]), object, embed, meta[http-equiv]');
+  for (var i = 0; i < junk.length; i++) {
+    if (closest(junk[i], 'ntv-turnstile')) continue;
+    if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
+  }
+  var kids = document.documentElement.childNodes;
+  for (var j = kids.length - 1; j >= 0; j--) {
+    var k = kids[j];
+    if (k.nodeType === 1 && k.tagName !== 'HEAD' && k.tagName !== 'BODY') document.documentElement.removeChild(k);
+    else if (k.nodeType === 8 || k.nodeType === 3) document.documentElement.removeChild(k);
+  }
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        for (var r = 0; r < regs.length; r++) regs[r].unregister();
+        if (regs.length) dbg.log('nav', 'removed ' + regs.length + ' service worker(s)');
+      })['catch'](function () { /* ignore */ });
+    }
+    if (window.caches && caches.keys) {
+      caches.keys().then(function (names) {
+        for (var c = 0; c < names.length; c++) caches['delete'](names[c]);
+        if (names.length) dbg.log('nav', 'cleared ' + names.length + ' site cache(s)');
+      })['catch'](function () { /* ignore */ });
+    }
+  } catch (e) { /* ignore */ }
 }
 
 function mountUi() {
@@ -1899,12 +2056,13 @@ function mountUi() {
   else document.documentElement.appendChild(freshBody);
   var oldStyles = $all('link[rel="stylesheet"], style');
   for (var i = 0; i < oldStyles.length; i++) if (!oldStyles[i].getAttribute('data-ntv')) oldStyles[i].parentNode.removeChild(oldStyles[i]);
+  purgeSiteLeftovers();
   var style = document.createElement('style');
   style.setAttribute('data-ntv', '1');
   style.textContent = NTV_CSS;
   (document.head || document.documentElement).appendChild(style);
   document.title = 'NOVA';
-  document.documentElement.className = 'ntv';
+  document.documentElement.className = 'ntv' + (LOWMEM ? ' ntv-lite' : '');
   applyScale();
   window.addEventListener('resize', applyScale);
 
@@ -1921,10 +2079,15 @@ function boot() {
   api.vid = visitorId();
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', onKeyUp, true);
+  // One capture listener instead of an onerror per image (error events do not bubble).
   window.addEventListener('error', function (e) {
-    if (e.target && e.target !== window) return; // failed images/scripts
+    var t = e.target;
+    if (t && t !== window) {
+      if (t.tagName === 'IMG' && t.classList.contains('ntv-lazy')) t.style.visibility = 'hidden';
+      return;
+    }
     reportError('script', e.error || e.message);
-  });
+  }, true);
   document.addEventListener('cursorStateChange', function (e) {
     var visible = e.detail && e.detail.visibility;
     dbg.log('nav', 'Magic Remote cursor ' + (visible ? 'shown' : 'hidden'));
@@ -1933,6 +2096,8 @@ function boot() {
   dbg.log('nav', 'NOVA TV v' + NTV_VERSION + ' started on ' + location.href);
   for (var i = 0; i < POINTER_EVENTS.length; i++) window.addEventListener(POINTER_EVENTS[i], onPointer, true);
   window.addEventListener('mousemove', onMouseMove, true);
+  document.addEventListener('scroll', lazy.schedule, true);
+  window.addEventListener('resize', lazy.schedule);
   document.addEventListener('webOSRelaunch', function () { /* keep current state on relaunch */ }, true);
   document.addEventListener('visibilitychange', function () {
     var top = app.stack[app.stack.length - 1];
@@ -1985,7 +2150,14 @@ function start() {
     boot();
   }
   // Block immediately: the site's bundle must never start. Challenge scripts are exempt.
-  blockSiteScripts();
+  var blocker = blockSiteScripts();
+  // Once the page has loaded nothing of the site's can run any more, and watching every
+  // DOM change of the TV UI costs CPU on a weak TV.
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      if (decided && !isChallengePage()) { blocker.disconnect(); purgeSiteLeftovers(); dbg.log('nav', 'script blocker idle'); }
+    }, 3000);
+  });
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
       if (isChallengePage()) { decided = true; challengeHint(); return; }

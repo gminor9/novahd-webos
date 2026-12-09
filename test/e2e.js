@@ -17,8 +17,8 @@ const videoDir = arg('--video');
 const shotsDir = arg('--shots');
 
 const CHROME = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/local/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
-const KEYS = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 461, GREEN: 404, RED: 403, PLAY: 415, PAUSE: 19 };
-const LABEL = { 37: '\u25C0', 38: '\u25B2', 39: '\u25B6', 40: '\u25BC', 13: 'OK', 461: 'BACK', 404: 'GREEN', 403: 'RED', 415: 'PLAY', 19: 'PAUSE' };
+const KEYS = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 461, GREEN: 404, RED: 403, BLUE: 406, PLAY: 415, PAUSE: 19 };
+const LABEL = { 37: '\u25C0', 38: '\u25B2', 39: '\u25B6', 40: '\u25BC', 13: 'OK', 461: 'BACK', 404: 'GREEN', 403: 'RED', 406: 'BLUE', 415: 'PLAY', 19: 'PAUSE' };
 
 let passed = 0;
 function ok(cond, msg) {
@@ -254,6 +254,11 @@ async function main() {
   await press(KEYS.ENTER, 500);
   await page.waitForFunction(() => { const v = document.querySelector('.ntv-video'); return v && v.currentTime > 2; }, null, { timeout: 25000 });
   ok(true, 'HLS episode plays through hls.js with PNG segment unwrapping');
+  ok(await page.evaluate(() => document.querySelector('.ntv-detail').childElementCount === 0 && document.querySelectorAll('.ntv-main img[src]').length === 0),
+    'low memory: the title page and home images under the player are released');
+  await page.waitForTimeout(3000);
+  const buf = await page.$eval('.ntv-video', (v) => ({ t: v.currentTime, end: v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0, d: v.duration }));
+  ok(buf.end - buf.t <= 18 && buf.end < buf.d - 2, 'low memory: hls.js buffers only a short window ahead (' + buf.t.toFixed(1) + 's played, buffered to ' + buf.end.toFixed(1) + 's of ' + buf.d.toFixed(1) + 's)');
   ok(/Falcon/.test(await page.$eval('.ntv-osd-src', (e) => e.textContent)), 'OSD shows the source name');
   await page.waitForFunction(() => !document.querySelector('.ntv-osd').classList.contains('is-visible'), null, { timeout: 8000 });
   ok(true, 'OSD auto-hides during playback');
@@ -283,6 +288,8 @@ async function main() {
   await press(KEYS.BACK, 300);
   await press(KEYS.BACK, 800);
   ok(!!(await page.$('.ntv-detail')) && !(await page.$('.ntv-player')), 'BACK leaves the player to the series page');
+  ok(await page.evaluate(() => document.getElementsByTagName('video').length === 0), 'video element and hls.js are gone after leaving the player');
+  ok(/2\.2/.test((await focused()).text), 'the rebuilt series page restores focus to the episode');
   const prog = await page.evaluate(() => JSON.parse(localStorage.getItem('ntv_progress') || '{}')['show:2000:2:2']);
   ok(prog && prog.t >= 0 && prog.d > 20, 'watch progress saved for S2E2 (' + (prog && prog.t) + 's)');
   ok(await page.evaluate(() => JSON.parse(localStorage.getItem('ntv_lastep'))['2000'].episode === 2), 'last watched episode remembered for the series');
@@ -298,6 +305,32 @@ async function main() {
   ok(/Wolf/.test(await page.$eval('.ntv-osd-src', (e) => e.textContent)), 'broken source skipped, progressive MP4 source plays');
   await press(KEYS.BACK, 300);
   await press(KEYS.BACK, 600);
+
+  console.log('Low memory mode');
+  await press(KEYS.RED, 800);
+  const lm = await page.evaluate(() => {
+    const imgs = Array.prototype.slice.call(document.querySelectorAll('.ntv-home img'));
+    return { total: imgs.length, loaded: imgs.filter((i) => i.getAttribute('src')).length,
+      small: imgs.filter((i) => /\/w185\//.test(i.getAttribute('data-src') || '')).length,
+      big: imgs.filter((i) => /\/w(342|500|780|1280)\//.test(i.getAttribute('data-src') || '') && !i.closest('.ntv-hero')).length,
+      heroBig: !!document.querySelector('.ntv-hero img[data-src*="/w1280/"]'), lite: document.documentElement.classList.contains('ntv-lite'),
+      rowMax: Math.max.apply(null, Array.prototype.map.call(document.querySelectorAll('.ntv-home .ntv-track'), (t) => t.children.length)) };
+  });
+  ok(lm.lite && lm.small > 20 && lm.big === 0 && !lm.heroBig, 'posters use w185, hero w780 (' + lm.small + ' small posters)');
+  ok(lm.loaded < lm.total, 'off-screen posters are not loaded (' + lm.loaded + ' of ' + lm.total + ')');
+  ok(lm.rowMax <= 12, 'rows are capped at 12 cards');
+  await page.evaluate(() => document.querySelectorAll('.ntv-tab')[1].ntvAction());
+  await page.waitForSelector('.ntv-browse .ntv-card');
+  const n1 = await page.$$eval('.ntv-browse .ntv-card', (l) => l.length);
+  await page.evaluate(() => { const b = Array.prototype.filter.call(document.querySelectorAll('.ntv-browse .ntv-more .ntv-btn'), (x) => /Next/.test(x.textContent))[0]; b.ntvAction(b); });
+  await page.waitForFunction(() => /Page 2 of/.test(document.querySelector('.ntv-browse .ntv-more').textContent));
+  const n2 = await page.$$eval('.ntv-browse .ntv-card', (l) => l.length);
+  ok(n2 === n1 && /ntv-card/.test((await focused()).cls), 'Movies pages are replaced, not appended (' + n1 + ' cards on page 1 and 2), focus on the first card');
+  await page.evaluate(() => document.querySelectorAll('.ntv-tab')[2].ntvAction());
+  await page.waitForTimeout(500);
+  ok((await page.$$('.ntv-browse')).length === 1 && /Series/.test(await page.$eval('.ntv-browse .ntv-pane-title', (e) => e.textContent)), 'switching tabs discards the previous browse pane');
+  await press(KEYS.BLUE, 400);
+  ok(/On/.test(await page.$eval('#ntv-setting-lowmem', (e) => e.textContent)), 'Settings shows Low memory mode: On');
 
   console.log('Exit');
   await press(KEYS.RED, 300);

@@ -136,6 +136,23 @@ const server = http.createServer(function (req, res) {
     res.writeHead(200, { 'content-type': 'application/javascript' });
     return res.end(build.buildUserScript(config));
   }
+  // Real JPEGs at the requested TMDB size (/jpg/w342/<name>), so memory measurements
+  // include realistic image decode costs.
+  if (p.startsWith('/jpg/')) {
+    const parts = p.split('/');
+    const size = /^w\d+$/.test(parts[2]) ? parts[2] : 'w500';
+    const wide = /backdrop|still/.test(parts[3] || '');
+    const w = Number(size.slice(1));
+    const h = Math.round(wide ? w * 9 / 16 : w * 1.5);
+    const dir = path.join(media, 'jpg');
+    const file = path.join(dir, size + (wide ? '-wide' : '') + '.jpg');
+    if (!fs.existsSync(file)) {
+      fs.mkdirSync(dir, { recursive: true });
+      require('child_process').spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i',
+        `testsrc2=size=${w}x${h}:rate=1`, '-frames:v', '1', '-q:v', '4', file], { env: Object.assign({}, process.env, { LD_LIBRARY_PATH: '' }) });
+    }
+    return sendFile(res, file, 'image/jpeg', req);
+  }
   if (p.startsWith('/art/')) {
     const name = p.slice(5);
     const wide = /backdrop|still/.test(name);
@@ -164,7 +181,7 @@ const server = http.createServer(function (req, res) {
     };
     if (p === '/api/config') return json(res, 200, { security: { turnstileSitekey: '', anonTurnstile: 'off' }, defaultLanguage: 'en-US' });
     if (p === '/api/trending') return json(res, 200, { results: [MOVIES[0], SHOWS[0], MOVIES[1], MOVIES[2], SHOWS[1], MOVIES[3], SHOWS[2], MOVIES[4], MOVIES[5], SHOWS[3]] });
-    if (p === '/api/movies') return json(res, 200, { results: sorted(MOVIES).slice(0, Number(q.get('limit')) || 20), totalPages: q.get('page') ? 2 : 1 });
+    if (p === '/api/movies') return json(res, 200, { results: sorted(MOVIES).slice(0, Number(q.get('limit')) || 20), totalPages: q.get('page') ? 8 : 1 });
     if (p === '/api/shows') return json(res, 200, { results: sorted(SHOWS), totalPages: 1 });
     let m = /^\/api\/(movies|shows)\/(\d+)$/.exec(p);
     // Failure shapes seen on live sites: SPA shell instead of JSON, server errors, odd field types.
