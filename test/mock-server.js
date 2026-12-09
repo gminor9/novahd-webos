@@ -116,7 +116,7 @@ function sendFile(res, file, type, req) {
   fs.createReadStream(file).pipe(res);
 }
 
-const stats = { siteBundleRequests: 0, popunderRequests: 0, sourcesRequests: 0, visitorHeaders: [] };
+const stats = { siteBundleRequests: 0, popunderRequests: 0, sourcesRequests: 0, visitorHeaders: [], dubRequests: [] };
 
 const server = http.createServer(function (req, res) {
   const url = new URL(req.url, 'http://x');
@@ -207,10 +207,36 @@ const server = http.createServer(function (req, res) {
       const prog = mode.progressive === 'webm'
         ? { url: '/media/clip.webm', type: 'mp4', name: 'Wolf', provider: 'wolf' }
         : { url: '/media/clip.mp4', type: 'mp4', name: 'Wolf', provider: 'wolf' };
-      const broken = { url: '/media/missing.mp4', type: 'mp4', name: 'Broken', provider: 'broken' };
+      const broken = { url: '/media/missing.mp4', type: 'mp4', name: 'Broken', provider: 'falcon' };
+      const subtitles = [{ url: '/media/subs.vtt', label: 'English', lang: 'en' }];
       const order = mode.sources;
+      const progAs = (name, provider, language, tag) => Object.assign({}, prog, { url: prog.url + '?' + tag, name, provider, language });
+      // Language-tagged servers in the order the live API tends to return them: regional dubs first.
+      if (order === 'dubs') {
+        return json(res, 200, {
+          sources: [
+            progAs('Wolf', 'wolf', 'Hindi', 'hi'),
+            progAs('Viper', 'viper', 'Tamil', 'ta'),
+            Object.assign({}, broken, { language: 'English' }),
+            { url: '/media/hls/index.m3u8?en', type: 'hls', name: 'Hydra', provider: 'hydra', language: 'English' }
+          ],
+          deferredAudio: [{ ref: 'es1', language: 'Spanish', provider: 'nova', name: 'Spanish' }],
+          subtitles
+        });
+      }
+      if (order === 'dubonly') {
+        return json(res, 200, { sources: [progAs('Wolf', 'wolf', 'Hindi', 'hi')], deferredAudio: [{ ref: 'en1', language: 'English', provider: 'nova' }], subtitles });
+      }
+      if (order === 'multiaudio') return json(res, 200, { sources: [{ url: '/media/multi/master.m3u8', type: 'hls', name: 'Falcon', provider: 'falcon' }], subtitles });
       const list = order === 'hls' ? [hls] : order === 'failover' ? [broken, prog] : order === 'hlsfirst' ? [hls, prog] : [prog, hls];
-      return json(res, 200, { sources: list, subtitles: [{ url: '/media/subs.vtt', label: 'English', lang: 'en' }] });
+      return json(res, 200, { sources: list, subtitles });
+    }
+    if (p === '/api/sources/dub') {
+      stats.dubRequests.push(q.get('ref'));
+      const lang = { es1: 'Spanish', en1: 'English' }[q.get('ref')];
+      if (!lang) return json(res, 404, { error: 'none' });
+      const file = mode.progressive === 'webm' ? '/media/clip.webm' : '/media/clip.mp4';
+      return json(res, 200, { sources: [{ url: file + '?dub=' + q.get('ref'), type: 'mp4', name: 'Nova dub', provider: 'nova', language: lang }] });
     }
     return json(res, 404, { error: 'not found' });
   }

@@ -152,6 +152,17 @@ async function main() {
   await press(461, 800);
   ok(await evaluate("!document.querySelector('.ntv-player') && !!document.querySelector('.ntv-detail')"), 'BACK leaves the paused player to the title page');
 
+  console.log('Audio language on Chromium 53');
+  const order = await evaluate("NovaTV.sortSources([{url:'a',language:'Hindi',type:'mp4'},{url:'b',language:'Tamil',type:'mp4'},{url:'c',type:'hls',language:'English'},{url:'d',type:'hls',origAudio:true,language:'Telugu'}]).map(function(s){return s.url}).join('')");
+  ok(order === 'cdab', 'English/original servers sort before Hindi/Tamil dubs (' + order + ')');
+  await setMode('sources=dubonly&progressive=webm');
+  await press(13, 500);
+  await waitFor("(function(){var v=document.querySelector('.ntv-video');return v&&v.currentTime>1&&/Nova dub/.test(document.querySelector('.ntv-osd-src').textContent)})()", 25000);
+  ok(/English/.test(await evaluate("document.querySelector('.ntv-osd-src').textContent")), 'only dubs returned: the English dub is requested from /api/sources/dub and plays');
+  await press(13, 500);
+  await press(461, 800);
+  ok(await evaluate("!document.querySelector('.ntv-player') && !!document.querySelector('.ntv-detail')"), 'back on the title page');
+
   console.log('hls.js on Chromium 53');
   await setMode('sources=hls');
   await press(13, 500);

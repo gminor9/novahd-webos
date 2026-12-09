@@ -963,6 +963,24 @@ function SettingsPane() {
   auto.textContent = lsGet('ntv_autonext', true) ? 'On' : 'Off';
   autoRow.appendChild(auto);
   list.appendChild(autoRow);
+  var audioRow = el('div', 'ntv-setting ntv-row');
+  audioRow.id = 'ntv-setting-audio';
+  audioRow.appendChild(el('span', 'ntv-setting-label', 'Preferred audio'));
+  var audios = [['english', 'English'], ['original', 'Original'], ['spanish', 'Spanish'], ['french', 'French'], ['hindi', 'Hindi']];
+  var curAudio = audioPref(), audioChips = [];
+  for (var a = 0; a < audios.length; a++) {
+    (function (opt) {
+      var chip = focusable(el('div', 'ntv-chip' + (opt[0] === curAudio ? ' is-active' : ''), opt[1]), function () {
+        lsSet('ntv_audio', opt[0]);
+        for (var j = 0; j < audioChips.length; j++) audioChips[j].classList.toggle('is-active', audioChips[j] === chip);
+        toast('Preferred audio: ' + opt[1]);
+      });
+      chip.setAttribute('data-audio', opt[0]);
+      audioChips.push(chip);
+      audioRow.appendChild(chip);
+    })(audios[a]);
+  }
+  list.appendChild(audioRow);
   var clearRow = el('div', 'ntv-setting ntv-row');
   clearRow.id = 'ntv-setting-clear';
   clearRow.appendChild(el('span', 'ntv-setting-label', 'Watch history'));
@@ -1353,27 +1371,158 @@ function getHls() {
 
 function isHlsSource(s) { return s.type === 'hls' || /\.m3u8(\?|$)/i.test(s.url || ''); }
 
-function sortSources(list) {
+// Audio languages. /api/sources returns every dub of a title at once, each tagged with
+// `language` (and `origAudio` for the original track); the site picks among them on the client.
+var LANG_ALIASES = {
+  english: ['english', 'en', 'eng', 'english dub', 'english sub'],
+  hindi: ['hindi', 'hin', 'hi'],
+  tamil: ['tamil', 'tam', 'ta'],
+  telugu: ['telugu', 'tel', 'te'],
+  malayalam: ['malayalam', 'mal', 'ml'],
+  kannada: ['kannada', 'kan', 'kn'],
+  bengali: ['bengali', 'bangla', 'ben', 'bn'],
+  marathi: ['marathi', 'mar', 'mr'],
+  punjabi: ['punjabi', 'pan', 'pa'],
+  gujarati: ['gujarati', 'guj', 'gu'],
+  urdu: ['urdu', 'urd', 'ur'],
+  latino: ['latino', 'latin', 'es-419', 'lat', 'spanish (latino)', 'latin american spanish'],
+  spanish: ['spanish', 'espanol', 'espa\u00f1ol', 'castellano', 'spa', 'es'],
+  ptbr: ['ptbr', 'pt-br', 'brazilian', 'portuguese (brazil)'],
+  portuguese: ['portuguese', 'por', 'pt'],
+  french: ['french', 'fran\u00e7ais', 'francais', 'fre', 'fra', 'fr'],
+  german: ['german', 'deutsch', 'ger', 'deu', 'de'],
+  italian: ['italian', 'italiano', 'ita', 'it'],
+  russian: ['russian', 'rus', 'ru'],
+  japanese: ['japanese', 'jpn', 'ja'],
+  korean: ['korean', 'kor', 'ko'],
+  chinese: ['chinese', 'mandarin', 'cantonese', 'chi', 'zho', 'zh'],
+  arabic: ['arabic', 'ara', 'ar'],
+  turkish: ['turkish', 'tur', 'tr']
+};
+var LANG_LABELS = { original: 'Original', ptbr: 'Portuguese (BR)', latino: 'Spanish (Latino)' };
+var LANG_INDEX = (function () {
+  var idx = {};
+  for (var k in LANG_ALIASES) if (LANG_ALIASES.hasOwnProperty(k)) {
+    for (var i = 0; i < LANG_ALIASES[k].length; i++) idx[LANG_ALIASES[k][i]] = k;
+  }
+  return idx;
+})();
+
+function langKey(raw) {
+  var t = String(raw == null ? '' : raw).replace(/^\s+|\s+$/g, '').toLowerCase();
+  if (!t || /original|^und$|^mul$/.test(t)) return 'original';
+  if (LANG_INDEX[t]) return LANG_INDEX[t];
+  var head = t.split(/[\s_(\-.,\/]+/)[0];
+  if (t.indexOf('pt-br') === 0 || t.indexOf('pt_br') === 0) return 'ptbr';
+  if (t.indexOf('es-419') === 0) return 'latino';
+  for (var k in LANG_ALIASES) if (LANG_ALIASES.hasOwnProperty(k) && new RegExp('\\b' + k + '\\b').test(t)) return k;
+  if (LANG_INDEX[head]) return LANG_INDEX[head];
+  return head || 'original';
+}
+function langLabel(key) {
+  if (LANG_LABELS[key]) return LANG_LABELS[key];
+  return key.charAt(0).toUpperCase() + key.slice(1);
+}
+function sourceLang(s) { return s.origAudio === true ? 'original' : langKey(s.language || s.lang || s.audio); }
+// Same rule as the site: untagged, "original" and English tracks are not dubs.
+function isDub(s) { var k = sourceLang(s); return k !== 'original' && k !== 'english'; }
+// "english" also accepts untagged/original sources, which are English for most titles.
+function langMatches(key, pref) { return !!pref && (key === pref || (pref === 'english' && key === 'original')); }
+function audioPref() { return lsGet('ntv_audio', 'english'); }
+
+var PROVIDER_ORDER = 'falcon,viper,wolf,hydra,raven,onyx,storm,comet,titan,reef,lynx,cuevana,pelisplus,inkapelis,puma'.split(',');
+function providerRank(s) {
+  var p = String(s.provider || s.name || '').toLowerCase();
+  for (var i = 0; i < PROVIDER_ORDER.length; i++) if (p.indexOf(PROVIDER_ORDER[i]) === 0) return i;
+  return 500;
+}
+var codecCache = {};
+function codecUnsupported(s) {
+  var c = String(s.codecs || s.codec || '').toLowerCase();
+  if (!c) return 0;
+  var probe = /hevc|h\.?265|hvc1|hev1/.test(c) ? 'video/mp4; codecs="hvc1.1.6.L93.B0"' :
+    /av1|av01/.test(c) ? 'video/mp4; codecs="av01.0.05M.08"' :
+    /vp9|vp09/.test(c) ? 'video/webm; codecs="vp9"' : null;
+  if (!probe) return 0;
+  if (codecCache[probe] === undefined) {
+    var ok = false;
+    try { ok = !!(window.MediaSource && MediaSource.isTypeSupported && MediaSource.isTypeSupported(probe)); } catch (e) { /* ignore */ }
+    try { ok = ok || !!document.createElement('video').canPlayType(probe); } catch (e2) { /* ignore */ }
+    codecCache[probe] = ok;
+  }
+  return codecCache[probe] ? 0 : 1;
+}
+function qualityNum(q) { var m = /(\d{3,4})/.exec(String(q || '')); return m ? Number(m[1]) : 0; }
+function isProxied(s) { return s.edge === 'vps' || /[?&]url=/.test(s.url || ''); }
+function isDirect(s) { return s.direct === true || s.cdnDirect === true || /\/\/[^\/]+\/mpd\//.test(s.url || ''); }
+
+// Mirrors the site's ordering: playable codec, preferred language, original/English before
+// dubs, then server quality. One deliberate difference: MP4 outranks the provider order,
+// because native progressive playback needs far less memory than hls.js/MSE on webOS 4.x.
+function sortSources(list, pref) {
   var seen = {}, out = [];
+  if (pref === undefined) pref = audioPref();
   for (var i = 0; i < list.length; i++) {
     var s = list[i];
-    if (!s || !s.url || seen[s.url]) continue;
+    if (!s || !s.url || seen[s.url] || /^torrent$/i.test(s.provider || '')) continue;
     seen[s.url] = 1;
     s.__i = i;
     out.push(s);
   }
-  // Progressive MP4 first (the site's default preference); it decodes natively on every webOS.
-  out.sort(function (a, b) { return (isHlsSource(a) ? 1 : 0) - (isHlsSource(b) ? 1 : 0) || a.__i - b.__i; });
+  function prefRank(s) { return pref && pref !== 'original' && !langMatches(sourceLang(s), pref) ? 1 : 0; }
+  out.sort(function (a, b) {
+    return codecUnsupported(a) - codecUnsupported(b) ||
+      prefRank(a) - prefRank(b) ||
+      (isDub(a) ? 1 : 0) - (isDub(b) ? 1 : 0) ||
+      (isProxied(a) ? 1 : 0) - (isProxied(b) ? 1 : 0) ||
+      (isDirect(a) ? 0 : 1) - (isDirect(b) ? 0 : 1) ||
+      (isHlsSource(a) ? 1 : 0) - (isHlsSource(b) ? 1 : 0) ||
+      providerRank(a) - providerRank(b) ||
+      qualityNum(b.quality || b.height) - qualityNum(a.quality || a.height) ||
+      a.__i - b.__i;
+  });
+  return out;
+}
+
+// Groups sources by audio language in list order (so the preferred group comes first).
+function langGroups(sources) {
+  var map = {}, out = [];
+  for (var i = 0; i < sources.length; i++) {
+    var k = sourceLang(sources[i]);
+    if (!map[k]) { map[k] = { key: k, label: langLabel(k), dub: isDub(sources[i]), idxs: [] }; out.push(map[k]); }
+    map[k].idxs.push(i);
+  }
   return out;
 }
 
 function sourceLabel(s, i) {
-  var parts = [s.name || s.provider || s.server || ('Source ' + (i + 1))];
+  var parts = [s.name || s.provider || s.server || ('Server ' + (i + 1))];
   if (s.quality) parts.push(s.quality);
   else if (s.height) parts.push(s.height + 'p');
   parts.push(isHlsSource(s) ? 'HLS' : 'MP4');
-  if (s.lang || s.language) parts.push(s.lang || s.language);
+  var k = sourceLang(s);
+  if (isDub(s)) parts.push(langLabel(k) + ' dub');
+  else if (k === 'english') parts.push('English');
+  else if (s.origAudio === true || s.language) parts.push('Original audio');
   return parts.join(' \u00b7 ');
+}
+
+// Index of the audio track (hls.js or HTML5) that matches the first wanted language key.
+function pickTrack(tracks, keys) {
+  if (!tracks || tracks.length < 2 || !keys.length) return -1;
+  for (var k = 0; k < keys.length; k++) {
+    for (var i = 0; i < tracks.length; i++) {
+      var t = tracks[i];
+      var a = t.lang || t.language, b = t.name || t.label;
+      if ((a && langKey(a) === keys[k]) || (b && langKey(b) === keys[k])) return i;
+    }
+  }
+  return -1;
+}
+function trackLabel(t, i) {
+  var a = t.name || t.label, b = t.lang || t.language;
+  if (a && b && langLabel(langKey(b)).toLowerCase() !== String(a).toLowerCase()) return a + ' (' + b + ')';
+  return a || (b ? langLabel(langKey(b)) : 'Track ' + (i + 1));
 }
 
 function PlayerView(opts) {
@@ -1382,6 +1531,9 @@ function PlayerView(opts) {
   this.item = opts.item;
   this.sources = [];
   this.subtitles = [];
+  this.deferredAudio = [];
+  this.failed = {};
+  this.langKey = null;
   this.index = -1;
   this.hls = null;
   this.osdTimer = null;
@@ -1431,7 +1583,9 @@ function PlayerView(opts) {
   ctr.appendChild(button('\u21BA 10', function () { self.seekBy(-10); }, 'icon'));
   ctr.appendChild(this.playBtn);
   ctr.appendChild(button('10 \u21BB', function () { self.seekBy(10); }, 'icon'));
-  ctr.appendChild(button('Sources', function () { self.openSources(); }));
+  this.audioBtn = button('Audio', function () { self.openAudio(); });
+  ctr.appendChild(this.audioBtn);
+  ctr.appendChild(button('Servers', function () { self.openSources(); }));
   this.subsBtn = button('Subtitles', function () { self.openSubtitles(); });
   ctr.appendChild(this.subsBtn);
   if (opts.type === 'show') {
@@ -1478,6 +1632,7 @@ PlayerView.prototype.bindVideo = function () {
       try { v.currentTime = p.t; } catch (e) { /* ignore */ }
       toast('Resuming from ' + fmtTime(p.t));
     }
+    if (!self.hls) self.applyAudioTrack();
   });
   on('error', function () { self.fail('decode'); });
   on('ended', function () {
@@ -1502,10 +1657,21 @@ PlayerView.prototype.fetchSources = function (attempt) {
   api.get(url, function (err, data) {
     if (self.destroyed) return;
     if (err) return self.showError(err, function () { self.fetchSources(); });
-    var list = sortSources((data && data.sources) || []);
+    var pref = audioPref();
+    var list = sortSources((data && data.sources) || [], pref);
     self.subtitles = (data && data.subtitles) || [];
     self.subsBtn.classList.toggle('is-disabled', !self.subtitles.length);
-    if (!list.length) {
+    self.deferredAudio = [];
+    var deferred = (data && data.deferredAudio) || [];
+    for (var d = 0; d < deferred.length; d++) {
+      if (deferred[d] && deferred[d].ref && deferred[d].language) self.deferredAudio.push(deferred[d]);
+    }
+    self.failed = {};
+    var groups = langGroups(list), langs = [];
+    for (var g = 0; g < groups.length; g++) langs.push(groups[g].key + ':' + groups[g].idxs.length);
+    dbg.log('sources', list.length + ' sources, audio ' + (langs.join(' ') || 'none') + ', pref ' + pref +
+      (self.deferredAudio.length ? ', on request ' + self.deferredAudio.length : ''));
+    if (!list.length && !self.deferredAudio.length) {
       if ((data && (data.warming || data.resolving || data.deferred)) && attempt < 8) {
         self.statusText.textContent = 'Preparing the stream\u2026';
         return setTimeout(function () { if (!self.destroyed) self.fetchSources(attempt + 1); }, 3000);
@@ -1513,7 +1679,66 @@ PlayerView.prototype.fetchSources = function (attempt) {
       return self.showError({ kind: 'nosource' }, function () { self.fetchSources(); });
     }
     self.sources = list;
-    self.play(0);
+    var hasPref = pref === 'original';
+    for (var i = 0; i < list.length && !hasPref; i++) hasPref = langMatches(sourceLang(list[i]), pref);
+    var dub = hasPref ? null : self.deferredFor(pref);
+    if (!dub && !list.length) dub = self.deferredAudio[0];
+    if (dub) {
+      self.statusText.textContent = 'Requesting ' + langLabel(langKey(dub.language)) + ' audio\u2026';
+      return self.fetchDub(dub, function (ok) { if (!ok) self.startPlayback(); });
+    }
+    self.startPlayback();
+  });
+};
+
+PlayerView.prototype.startPlayback = function () {
+  var self = this;
+  if (!this.sources.length) return this.showError({ kind: 'nosource' }, function () { self.fetchSources(); });
+  this.langKey = sourceLang(this.sources[0]);
+  this.play(0);
+};
+
+PlayerView.prototype.deferredFor = function (key) {
+  for (var i = 0; i < this.deferredAudio.length; i++) {
+    if (langMatches(langKey(this.deferredAudio[i].language), key)) return this.deferredAudio[i];
+  }
+  return null;
+};
+
+// On-request dubs: the site lists them as `deferredAudio` and resolves each through /api/sources/dub.
+PlayerView.prototype.fetchDub = function (entry, done) {
+  var self = this, o = this.opts;
+  var url = '/api/sources/dub?ref=' + encodeURIComponent(entry.ref) + '&type=' + o.type + '&tmdbId=' + o.tmdbId;
+  if (o.type === 'show') url += '&season=' + o.season + '&episode=' + o.episode;
+  var label = langLabel(langKey(entry.language));
+  var keepTime = this.index >= 0 && this.video.currentTime > 5;
+  api.get(url, function (err, data) {
+    if (self.destroyed) return;
+    for (var d = 0; d < self.deferredAudio.length; d++) if (self.deferredAudio[d] === entry) { self.deferredAudio.splice(d, 1); break; }
+    var got = [], raw = (data && data.sources) || [];
+    for (var i = 0; i < raw.length; i++) {
+      var s = raw[i];
+      if (!s || !s.url) continue;
+      if (!s.language) s.language = entry.language;
+      got.push(s);
+    }
+    var known = {};
+    for (var k = 0; k < self.sources.length; k++) known[self.sources[k].url] = 1;
+    got = sortSources(got, langKey(entry.language));
+    var first = -1;
+    for (var j = 0; j < got.length; j++) {
+      if (known[got[j].url]) continue;
+      if (first < 0) first = self.sources.length;
+      self.sources.push(got[j]);
+    }
+    if (err || first < 0) {
+      dbg.log('dub', label + ' unavailable' + (err ? ' (' + (err.kind || 'error') + ')' : ''));
+      toast(label + ' audio is not available right now');
+      return done && done(false);
+    }
+    self.langKey = langKey(entry.language);
+    self.play(first, keepTime);
+    if (done) done(true);
   });
 };
 
@@ -1595,9 +1820,11 @@ PlayerView.prototype.play = function (i, keepTime) {
       self.fail('hls ' + data.details);
     });
     hls.on(Hls.Events.MANIFEST_PARSED, function () {
+      self.applyAudioTrack();
       var p = v.play();
       if (p && p['catch']) p['catch'](function () { /* autoplay blocked: OSD shows play */ });
     });
+    hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, function () { self.applyAudioTrack(); });
     hls.loadSource(s.url);
     hls.attachMedia(v);
   } else {
@@ -1618,14 +1845,68 @@ PlayerView.prototype.fail = function (why) {
   }
   this.retriedSame = false;
   this.recovered = false;
-  if (this.index + 1 < this.sources.length) {
-    toast('Source failed, trying the next one');
-    this.play(this.index + 1, this.video.currentTime > 5);
+  this.failed[this.index] = 1;
+  dbg.log('player', 'server ' + (this.index + 1) + ' failed: ' + why);
+  // Like the site, fail over within the current audio language before switching language.
+  var want = this.langKey, next = -1, i;
+  for (i = 0; i < this.sources.length && next < 0; i++) {
+    if (!this.failed[i] && langMatches(sourceLang(this.sources[i]), want)) next = i;
+  }
+  if (next < 0) {
+    var dub = want && want !== 'original' ? this.deferredFor(want) : null;
+    if (dub) { toast('Server failed, requesting ' + langLabel(want) + ' audio'); this.fetchDub(dub, null); return; }
+    for (i = 0; i < this.sources.length && next < 0; i++) if (!this.failed[i]) next = i;
+    if (next >= 0) {
+      var now = sourceLang(this.sources[next]);
+      if (want && now !== want) toast('No more ' + langLabel(want) + ' servers, switching to ' + langLabel(now));
+      this.langKey = now;
+    }
+  } else {
+    toast('Server failed, trying the next one');
+  }
+  if (next >= 0) {
+    this.play(next, this.video.currentTime > 5);
   } else {
     var self = this;
     this.teardownMedia();
     this.showError({ kind: 'nosource' }, function () { self.fetchSources(); });
   }
+};
+
+// Multi-audio streams: select the preferred language instead of the stream's default track
+// (some servers mark a Hindi/Tamil dub as DEFAULT). Dub-master URLs carry the chosen dub itself.
+PlayerView.prototype.audioKeys = function () {
+  var s = this.sources[this.index], keys = [], pref = audioPref();
+  function add(k) { if (k && k !== 'original' && keys.indexOf(k) < 0) keys.push(k); }
+  var dubUrl = s && /[?&]dub=|\/api\/dub-master/.test(s.url || '');
+  if (!dubUrl) add(this.trackLang || pref);
+  if (s) add(sourceLang(s));
+  if (!dubUrl && pref !== 'original') add('english');
+  return keys;
+};
+PlayerView.prototype.audioTracks = function () {
+  if (this.hls) return this.hls.audioTracks || [];
+  return this.video.audioTracks || [];
+};
+PlayerView.prototype.currentTrack = function () {
+  if (this.hls) return this.hls.audioTrack;
+  var t = this.video.audioTracks;
+  if (t) for (var i = 0; i < t.length; i++) if (t[i].enabled) return i;
+  return -1;
+};
+PlayerView.prototype.setTrack = function (idx) {
+  if (this.hls) { if (this.hls.audioTrack !== idx) this.hls.audioTrack = idx; return; }
+  var t = this.video.audioTracks;
+  if (t) for (var i = 0; i < t.length; i++) t[i].enabled = i === idx;
+};
+PlayerView.prototype.applyAudioTrack = function () {
+  var tracks = this.audioTracks();
+  if (!tracks || tracks.length < 2) return;
+  var idx = pickTrack(tracks, this.audioKeys());
+  var names = [];
+  for (var i = 0; i < tracks.length; i++) names.push(tracks[i].lang || tracks[i].language || tracks[i].name || tracks[i].label || '?');
+  dbg.log('player', 'audio tracks ' + names.join(',') + ' \u2192 ' + (idx >= 0 ? names[idx] : 'default'));
+  if (idx >= 0 && idx !== this.currentTrack()) this.setTrack(idx);
 };
 
 PlayerView.prototype.updateBar = function () {
@@ -1723,8 +2004,66 @@ PlayerView.prototype.openSources = function () {
   var self = this;
   if (!this.sources.length) return;
   var labels = [];
-  for (var i = 0; i < this.sources.length; i++) labels.push(sourceLabel(this.sources[i], i));
-  this.menu('Sources', labels, this.index, function (i) { self.play(i, true); });
+  for (var i = 0; i < this.sources.length; i++) labels.push(sourceLabel(this.sources[i], i) + (this.failed[i] ? ' \u00b7 failed' : ''));
+  this.menu('Servers', labels, this.index, function (i) {
+    self.langKey = sourceLang(self.sources[i]);
+    self.play(i, true);
+  });
+};
+
+PlayerView.prototype.openAudio = function () {
+  var self = this, entries = [], actions = [], active = -1;
+  var tracks = this.audioTracks(), cur = this.currentTrack();
+  if (tracks && tracks.length > 1) {
+    for (var t = 0; t < tracks.length; t++) {
+      (function (idx) {
+        if (idx === cur) active = entries.length;
+        entries.push(trackLabel(tracks[idx], idx) + ' \u00b7 this server');
+        actions.push(function () {
+          var tr = tracks[idx];
+          self.trackLang = langKey(tr.lang || tr.language || tr.name || tr.label);
+          self.setTrack(idx);
+          toast('Audio: ' + trackLabel(tr, idx));
+        });
+      })(t);
+    }
+  }
+  var groups = langGroups(this.sources), have = {};
+  var curKey = this.sources[this.index] ? sourceLang(this.sources[this.index]) : null;
+  for (var g = 0; g < groups.length; g++) {
+    (function (grp) {
+      have[grp.key] = 1;
+      if (active < 0 && grp.key === curKey) active = entries.length;
+      var n = grp.idxs.length;
+      entries.push(grp.label + (grp.dub ? ' (dub)' : '') + ' \u00b7 ' + n + (n === 1 ? ' server' : ' servers'));
+      actions.push(function () { self.pickLanguage(grp); });
+    })(groups[g]);
+  }
+  for (var d = 0; d < this.deferredAudio.length; d++) {
+    (function (entry) {
+      var k = langKey(entry.language);
+      if (have[k]) return;
+      have[k] = 1;
+      entries.push(langLabel(k) + ' (dub) \u00b7 on request');
+      actions.push(function () {
+        toast('Requesting ' + langLabel(k) + ' audio\u2026');
+        self.fetchDub(entry, null);
+      });
+    })(this.deferredAudio[d]);
+  }
+  if (!entries.length) { toast('No other audio languages for this title'); return; }
+  this.menu('Audio language', entries, active, function (i) { actions[i](); });
+};
+
+PlayerView.prototype.pickLanguage = function (grp) {
+  var pick = -1;
+  for (var i = 0; i < grp.idxs.length; i++) if (!this.failed[grp.idxs[i]]) { pick = grp.idxs[i]; break; }
+  if (pick < 0) pick = grp.idxs[0];
+  this.langKey = grp.key;
+  this.trackLang = grp.key === 'original' ? null : grp.key;
+  if (pick === this.index) return;
+  toast('Audio: ' + grp.label);
+  this.play(pick, true);
 };
 
 PlayerView.prototype.openSubtitles = function () {
@@ -2132,7 +2471,8 @@ function challengeHint() {
 function start() {
   if (!/^https?:$/.test(location.protocol)) return;
   // Small surface for diagnostics/tests (e.g. from the webOS remote inspector).
-  window.NovaTV = { version: NTV_VERSION, unwrapPngSegment: unwrapPngSegment, makeFragLoader: makeFragLoader, getHls: getHls };
+  window.NovaTV = { version: NTV_VERSION, unwrapPngSegment: unwrapPngSegment, makeFragLoader: makeFragLoader, getHls: getHls,
+    app: app, langKey: langKey, sortSources: sortSources };
   if (window.top !== window) return;
   if (!isOurHost()) {
     window.addEventListener('keydown', function (e) {
