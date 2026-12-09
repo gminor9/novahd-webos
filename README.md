@@ -16,13 +16,14 @@ Screenshots come from the test suite (mock API data with generated posters); the
 2. Under **Add repository**, enter:
 
    ```
-   https://gminor9.github.io/novahd-webos/apps.json
-   ```
-
-   If GitHub Pages isn't enabled on this repository yet, use the release mirror instead:
-
-   ```
    https://github.com/gminor9/novahd-webos/releases/latest/download/apps.json
+   ```
+
+   This works as soon as a release exists and needs no repository settings. Once GitHub Pages is
+   enabled (see [Releasing](#releasing)), this shorter URL serves the same index:
+
+   ```
+   https://gminor9.github.io/novahd-webos/apps.json
    ```
 
 3. Go back to the package list, open **NOVA** and choose **Install**. Updates show up in Homebrew
@@ -140,5 +141,11 @@ On `main`, if `v<version>` from `package.json` isn't released yet, it creates th
 (`.ipk`, manifest and `apps.json`). It then deploys the Homebrew Channel index to GitHub Pages.
 To ship an update, bump `version` in `package.json` and merge.
 
-**One-time setup:** in the repository's **Settings > Pages**, set **Source** to **GitHub Actions**,
-then re-run the workflow on `main`.
+The release, and with it the `releases/latest/download/apps.json` mirror, never depends on GitHub
+Pages. The Pages copy is optional:
+
+- **Simplest:** in **Settings > Pages > Build and deployment**, set **Source** to **GitHub Actions**,
+  then re-run the workflow on `main`.
+- **Hands-off:** add a repository secret `PAGES_TOKEN` containing a fine-grained personal access token
+  for this repository with **Pages: Read and write** and **Administration: Read and write**. The
+  workflow then enables Pages itself. The built-in `GITHUB_TOKEN` is not allowed to turn Pages on.

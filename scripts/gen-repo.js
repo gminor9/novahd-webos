@@ -4,6 +4,8 @@
 //   out/repo/<id>.manifest.json            - webosbrew package manifest
 //   out/repo/<id>.png                      - icon
 // Usage: node scripts/gen-repo.js [--release-base <url>] [--pages-base <url>]
+// Without --pages-base the description is linked from raw.githubusercontent.com, so the
+// index works from the release mirror whether or not GitHub Pages is enabled.
 // release-base: where the .ipk/manifest are downloadable, e.g.
 //   https://github.com/<owner>/<repo>/releases/download/v1.0.0
 'use strict';
@@ -21,10 +23,9 @@ function arg(name, fallback) {
 }
 
 const repoSlug = process.env.GITHUB_REPOSITORY || 'gminor9/novahd-webos';
-const [owner, name] = repoSlug.split('/');
 const tag = 'v' + appinfo.version;
 const releaseBase = arg('--release-base', `https://github.com/${repoSlug}/releases/download/${tag}`);
-const pagesBase = arg('--pages-base', `https://${owner.toLowerCase()}.github.io/${name}`);
+const pagesBase = arg('--pages-base', null);
 
 const ipkName = `${appinfo.id}_${appinfo.version}_all.ipk`;
 const ipkPath = path.join(root, 'out', ipkName);
@@ -59,7 +60,7 @@ const index = {
       category: 'multimedia',
       requirements: { webosRelease: '>=4.0' },
       shortDescription: pkg.description,
-      fullDescriptionUrl: `${pagesBase}/description.html`
+      fullDescriptionUrl: pagesBase ? `${pagesBase}/description.html` : `https://raw.githubusercontent.com/${repoSlug}/main/repo-site/description.html`
     }
   ]
 };
