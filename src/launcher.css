@@ -1,0 +1,86 @@
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: #07090f;
+  color: #e9edf5;
+  font-family: "LG Smart UI", "Museo Sans", Roboto, Arial, sans-serif;
+  overflow: hidden;
+}
+
+.launcher {
+  height: 100%;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-orient: vertical;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, #16203a 0%, #07090f 70%);
+}
+
+.logo {
+  width: 160px;
+  height: 160px;
+  border-radius: 36px;
+}
+
+h1 {
+  margin: 28px 0 8px;
+  font-size: 64px;
+  letter-spacing: 12px;
+  font-weight: 700;
+}
+
+.status {
+  font-size: 30px;
+  color: #a9b4cc;
+  margin: 8px 0 32px;
+  max-width: 1200px;
+  text-align: center;
+}
+
+.hint {
+  font-size: 24px;
+  color: #7d89a3;
+  max-width: 1200px;
+  text-align: center;
+}
+
+.spinner {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 6px solid rgba(255, 255, 255, 0.15);
+  border-top-color: #7aa7ff;
+  -webkit-animation: spin 0.9s linear infinite;
+  animation: spin 0.9s linear infinite;
+}
+
+.retry {
+  font-size: 30px;
+  padding: 18px 56px;
+  border-radius: 999px;
+  border: 0;
+  background: #e9edf5;
+  color: #07090f;
+  font-weight: 700;
+}
+
+.retry:focus {
+  outline: none;
+  box-shadow: 0 0 0 6px #7aa7ff;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@-webkit-keyframes spin { to { -webkit-transform: rotate(360deg); } }
+@keyframes spin { to { transform: rotate(360deg); } }

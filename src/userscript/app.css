@@ -1,0 +1,246 @@
+/* Chromium 53 (webOS 4.4): no flex gap, no CSS grid, no aspect-ratio, no inset,
+   no position: sticky, no CSS variables. Sizes are rem, scaled from window width. */
+
+html.ntv, html.ntv body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #07090f;
+  color: #e9edf5;
+  font-family: "LG Smart UI", "Museo Sans", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  cursor: none;
+}
+html.ntv.ntv-pointer, html.ntv.ntv-pointer body { cursor: default; }
+html.ntv * { box-sizing: border-box; }
+
+#ntv-root { position: absolute; top: 0; left: 0; right: 0; bottom: 0; overflow: hidden; }
+.ntv-view { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+.is-hidden { display: none !important; }
+
+.ntv-vscroll { overflow-y: auto; overflow-x: hidden; }
+.ntv-vscroll::-webkit-scrollbar, .ntv-hscroll::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+/* ---------- focus ---------- */
+.ntv-f { -webkit-transition: -webkit-transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease; transition: transform 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease; }
+.ntv-f.is-focused { outline: none; }
+
+/* ---------- top bar ---------- */
+.ntv-main { background: #07090f; }
+.ntv-topbar {
+  position: absolute; top: 0; left: 0; right: 0; height: 6rem; z-index: 5;
+  display: flex; align-items: center; padding: 0 4rem;
+  background: linear-gradient(to bottom, #07090f 0%, rgba(7, 9, 15, 0.94) 72%, rgba(7, 9, 15, 0) 100%);
+}
+.ntv-brand { font-size: 2rem; font-weight: 800; letter-spacing: 0.5rem; margin-right: 4rem; display: flex; align-items: center; }
+.ntv-brand-star { color: #a8c4ff; margin-right: 0.8rem; font-size: 2.2rem; }
+.ntv-tabs { display: flex; }
+.ntv-tab {
+  font-size: 1.5rem; font-weight: 600; color: #a9b4cc; padding: 0.7rem 1.6rem; margin-right: 0.6rem;
+  border-radius: 999px;
+}
+.ntv-tab.is-active { color: #fff; }
+.ntv-tab.is-active:after { content: ""; display: block; height: 0.25rem; margin-top: 0.3rem; border-radius: 0.2rem; background: #a8c4ff; }
+.ntv-tab.is-focused { background: #e9edf5; color: #07090f; }
+.ntv-tab.is-focused:after { background: #07090f; }
+
+.ntv-body { position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding-top: 6rem; }
+.ntv-pane { padding: 0 0 6rem; }
+.ntv-pane-title { font-size: 2.6rem; margin: 1.5rem 4rem 1.2rem; font-weight: 700; }
+
+/* ---------- hero ---------- */
+.ntv-hero { position: relative; height: 34rem; margin-top: -6rem; margin-bottom: 1rem; overflow: hidden; }
+.ntv-hero-bg { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background-size: cover; background-position: center top; }
+.ntv-hero-bg:after {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  background: linear-gradient(to right, rgba(7, 9, 15, 0.95) 0%, rgba(7, 9, 15, 0.6) 45%, rgba(7, 9, 15, 0) 75%),
+              linear-gradient(to top, #07090f 0%, rgba(7, 9, 15, 0) 40%);
+}
+.ntv-hero-info { position: absolute; left: 4rem; bottom: 3rem; width: 46rem; }
+.ntv-hero-kicker { font-size: 1.3rem; color: #a8c4ff; text-transform: uppercase; letter-spacing: 0.2rem; font-weight: 700; }
+.ntv-hero-title { font-size: 3.6rem; margin: 0.6rem 0 0.8rem; line-height: 1.1; }
+.ntv-hero-overview {
+  font-size: 1.35rem; line-height: 1.5; color: #c9d1e2; margin: 0 0 1.6rem;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+/* ---------- buttons/chips ---------- */
+.ntv-actions { display: flex; flex-wrap: wrap; }
+.ntv-actions > * { margin: 0 1rem 1rem 0; }
+.ntv-btn {
+  display: inline-block; font-size: 1.4rem; font-weight: 700; padding: 0.9rem 2.2rem; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14); color: #fff; white-space: nowrap;
+}
+.ntv-btn-primary { background: #a8c4ff; color: #07090f; }
+.ntv-btn-icon { min-width: 5.5rem; text-align: center; padding: 0.9rem 1.4rem; }
+.ntv-btn.is-focused { background: #fff; color: #07090f; -webkit-transform: scale(1.08); transform: scale(1.08); box-shadow: 0 0 0 0.3rem rgba(168, 196, 255, 0.8), 0 0.6rem 2rem rgba(0, 0, 0, 0.5); }
+.ntv-btn.is-disabled { opacity: 0.45; }
+
+.ntv-chip {
+  display: inline-block; font-size: 1.3rem; font-weight: 600; padding: 0.6rem 1.6rem; border-radius: 999px;
+  border: 0.15rem solid rgba(255, 255, 255, 0.25); color: #c9d1e2; margin-right: 0.8rem; white-space: nowrap;
+}
+.ntv-chip.is-active { border-color: #a8c4ff; color: #fff; background: rgba(168, 196, 255, 0.18); }
+.ntv-chip.is-focused { background: #fff; color: #07090f; border-color: #fff; -webkit-transform: scale(1.06); transform: scale(1.06); }
+
+/* ---------- rows/cards ---------- */
+.ntv-row { margin: 0 0 1.2rem; }
+.ntv-row-title { font-size: 1.7rem; font-weight: 700; margin: 0 4rem 0.6rem; }
+.ntv-hscroll { overflow-x: auto; overflow-y: hidden; white-space: nowrap; padding: 1rem 4rem 1.6rem; }
+.ntv-track { display: inline-block; white-space: nowrap; }
+.ntv-card { display: inline-block; vertical-align: top; width: 13rem; margin-right: 1.4rem; white-space: normal; border-radius: 0.8rem; }
+.ntv-card-wide { width: 24rem; }
+.ntv-card-art {
+  position: relative; width: 100%; height: 19.5rem; border-radius: 0.8rem; overflow: hidden;
+  background: #151b2b;
+}
+.ntv-card-wide .ntv-card-art { height: 13.5rem; }
+.ntv-card-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ntv-card-noart { position: absolute; left: 1rem; right: 1rem; top: 40%; text-align: center; font-size: 1.3rem; color: #a9b4cc; }
+.ntv-rank {
+  position: absolute; left: 0.6rem; bottom: 0.2rem; font-size: 4.5rem; font-weight: 800; color: #fff;
+  text-shadow: 0 0.2rem 0.8rem rgba(0, 0, 0, 0.9);
+}
+.ntv-card-meta { padding: 0.6rem 0.2rem 0; }
+.ntv-card-title { font-size: 1.2rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ntv-card-sub { font-size: 1rem; color: #8b96ad; margin-top: 0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ntv-card.is-focused { -webkit-transform: scale(1.1); transform: scale(1.1); z-index: 2; position: relative; }
+.ntv-card.is-focused .ntv-card-art { box-shadow: 0 0 0 0.3rem #fff, 0 1rem 2.4rem rgba(0, 0, 0, 0.6); }
+.ntv-card.is-focused .ntv-card-title { color: #fff; }
+
+.ntv-filters { margin: 0 4rem 1.4rem; }
+.ntv-grid { padding: 0.6rem 3.3rem 0 4rem; }
+.ntv-grid .ntv-card { margin: 0 1.4rem 2rem 0; }
+.ntv-more { text-align: center; padding: 1rem 0 2rem; }
+
+/* ---------- search ---------- */
+.ntv-searchbar { display: flex; align-items: center; margin: 2rem 4rem 1rem; }
+.ntv-input {
+  width: 50rem; font-size: 1.8rem; padding: 1rem 1.6rem; border-radius: 0.8rem; margin-right: 1.2rem;
+  border: 0.2rem solid rgba(255, 255, 255, 0.2); background: #121829; color: #fff; outline: none;
+  -webkit-appearance: none;
+}
+.ntv-input.is-focused { border-color: #fff; box-shadow: 0 0 0 0.3rem rgba(168, 196, 255, 0.6); }
+.ntv-search-status { margin: 0 4rem 1rem; font-size: 1.3rem; color: #8b96ad; }
+
+/* ---------- settings ---------- */
+.ntv-settings-list { margin: 0 4rem; }
+.ntv-setting { display: flex; align-items: center; padding: 1rem 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.ntv-setting-label { width: 22rem; font-size: 1.5rem; }
+.ntv-help { margin: 2.5rem 4rem 0; color: #a9b4cc; font-size: 1.3rem; line-height: 1.6; }
+.ntv-help h2 { color: #e9edf5; font-size: 1.6rem; }
+.ntv-version { font-size: 1rem; color: #67728a; margin-top: 2rem; word-break: break-all; }
+
+/* ---------- detail ---------- */
+.ntv-detail { background: #07090f; }
+.ntv-detail-bg { position: absolute; top: 0; left: 0; right: 0; height: 42rem; background-size: cover; background-position: center top; opacity: 0.55; }
+.ntv-detail-bg:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, #07090f 0%, rgba(7, 9, 15, 0.4) 60%, rgba(7, 9, 15, 0.2) 100%); }
+.ntv-detail-top { position: relative; display: flex; align-items: flex-end; padding: 8rem 4rem 2rem; min-height: 38rem; }
+.ntv-detail-poster { width: 17rem; border-radius: 1rem; margin-right: 3rem; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.6); }
+.ntv-detail-info { -webkit-box-flex: 1; flex: 1; max-width: 70rem; }
+.ntv-detail-title { font-size: 3.4rem; margin: 0 0 0.6rem; line-height: 1.1; }
+.ntv-detail-meta { font-size: 1.4rem; color: #c9d1e2; margin-bottom: 0.4rem; }
+.ntv-detail-genres { font-size: 1.2rem; color: #a8c4ff; margin-bottom: 1rem; }
+.ntv-detail-overview { font-size: 1.35rem; line-height: 1.55; color: #d4dae6; margin: 0 0 1rem; }
+.ntv-detail-credit { font-size: 1.15rem; color: #8b96ad; margin-bottom: 0.3rem; }
+.ntv-detail-top .ntv-actions { margin-top: 1.4rem; }
+.ntv-detail-extra { position: relative; padding: 0 0 1rem; }
+.ntv-season-tabs { padding: 0.6rem 4rem 1rem; margin: 0; }
+.ntv-episodes { padding: 0 4rem; }
+.ntv-episode { display: flex; align-items: flex-start; padding: 1rem; border-radius: 0.8rem; margin-bottom: 0.6rem; }
+.ntv-episode.is-upcoming { opacity: 0.5; }
+.ntv-episode.is-focused { background: rgba(255, 255, 255, 0.12); box-shadow: 0 0 0 0.25rem #fff; }
+.ntv-episode-art { position: relative; width: 17rem; height: 9.6rem; flex-shrink: 0; border-radius: 0.6rem; overflow: hidden; background: #151b2b; margin-right: 1.6rem; }
+.ntv-episode-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ntv-episode-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 0.35rem; background: rgba(255, 255, 255, 0.25); }
+.ntv-episode-progress div { height: 100%; background: #a8c4ff; }
+.ntv-episode-text { -webkit-box-flex: 1; flex: 1; min-width: 0; }
+.ntv-episode-title { font-size: 1.4rem; font-weight: 700; }
+.ntv-episode-sub { font-size: 1.05rem; color: #8b96ad; margin: 0.2rem 0 0.4rem; }
+.ntv-episode-overview { font-size: 1.1rem; color: #b6bfd1; margin: 0; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ntv-recs { padding-bottom: 4rem; }
+
+/* ---------- player ---------- */
+.ntv-player { background: #000; }
+.ntv-video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
+.ntv-player-status {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); z-index: 3;
+}
+.ntv-player-status p { font-size: 1.5rem; color: #c9d1e2; margin-top: 1.4rem; }
+.ntv-osd {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 4; opacity: 0;
+  -webkit-transition: opacity 0.25s ease; transition: opacity 0.25s ease; pointer-events: none;
+}
+.ntv-osd.is-visible { opacity: 1; pointer-events: auto; }
+.ntv-osd-head { position: absolute; top: 0; left: 0; right: 0; padding: 2.5rem 4rem 5rem; background: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0)); }
+.ntv-osd-title { font-size: 2rem; font-weight: 700; }
+.ntv-osd-src { font-size: 1.1rem; color: #a9b4cc; margin-top: 0.4rem; }
+.ntv-osd-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 6rem 4rem 2.5rem; background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0)); }
+.ntv-osd-bar { position: relative; height: 0.6rem; border-radius: 0.3rem; background: rgba(255, 255, 255, 0.25); margin-bottom: 0.8rem; }
+.ntv-osd-bar.is-focused { height: 1rem; box-shadow: 0 0 0 0.25rem #fff; }
+.ntv-osd-buf, .ntv-osd-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0.3rem; width: 0; }
+.ntv-osd-buf { background: rgba(255, 255, 255, 0.35); }
+.ntv-osd-fill { background: #a8c4ff; }
+.ntv-osd-times { font-size: 1.3rem; color: #c9d1e2; margin-bottom: 1.2rem; }
+.ntv-osd-controls { display: flex; align-items: center; margin: 0; }
+.ntv-osd-controls > * { margin-right: 1rem; }
+.ntv-subs {
+  position: absolute; left: 10%; right: 10%; bottom: 8%; z-index: 2; text-align: center; pointer-events: none;
+  -webkit-transition: bottom 0.25s ease; transition: bottom 0.25s ease;
+}
+.osd-on .ntv-subs { bottom: 26%; }
+.ntv-subs span {
+  display: table; margin: 0.2rem auto; padding: 0.2rem 0.8rem; font-size: 2.2rem; line-height: 1.3; color: #fff;
+  background: rgba(0, 0, 0, 0.65); border-radius: 0.3rem; text-shadow: 0 0.1rem 0.2rem #000;
+}
+
+/* ---------- layers/menus ---------- */
+.ntv-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 10; display: none; background: rgba(0, 0, 0, 0.55); }
+.ntv-layer.is-open { display: block; }
+.ntv-menu-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 36rem; background: #10162a; padding: 3rem 2rem; box-shadow: -1rem 0 3rem rgba(0, 0, 0, 0.5); }
+.ntv-menu-panel h2 { font-size: 1.8rem; margin: 0 0 1.4rem 1rem; }
+.ntv-menu-item { font-size: 1.35rem; padding: 1rem 1.4rem; border-radius: 0.6rem; margin-bottom: 0.4rem; color: #c9d1e2; }
+.ntv-menu-item.is-active { color: #a8c4ff; font-weight: 700; }
+.ntv-menu-item.is-active:before { content: "\2713  "; }
+.ntv-menu-item.is-focused { background: #fff; color: #07090f; }
+
+/* ---------- misc ---------- */
+.ntv-spinner {
+  width: 4rem; height: 4rem; margin: 3rem auto; border-radius: 50%;
+  border: 0.4rem solid rgba(255, 255, 255, 0.15); border-top-color: #a8c4ff;
+  -webkit-animation: ntv-spin 0.9s linear infinite; animation: ntv-spin 0.9s linear infinite;
+}
+@-webkit-keyframes ntv-spin { to { -webkit-transform: rotate(360deg); } }
+@keyframes ntv-spin { to { transform: rotate(360deg); } }
+
+.ntv-error { margin: 3rem 4rem; padding: 2rem 2.4rem; border-radius: 1rem; background: rgba(255, 255, 255, 0.06); max-width: 70rem; }
+.ntv-player-status .ntv-error { margin: 0; background: rgba(16, 22, 42, 0.95); }
+.ntv-error p { font-size: 1.5rem; margin: 0 0 1.4rem; }
+
+.ntv-toast {
+  position: fixed; left: 50%; bottom: 4rem; z-index: 50; max-width: 70rem;
+  -webkit-transform: translate(-50%, 2rem); transform: translate(-50%, 2rem);
+  background: rgba(16, 22, 42, 0.96); color: #fff; font-size: 1.4rem; padding: 1rem 2rem; border-radius: 999px;
+  opacity: 0; -webkit-transition: all 0.25s ease; transition: all 0.25s ease; pointer-events: none;
+  box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5);
+}
+.ntv-toast.is-visible { opacity: 1; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+
+.ntv-turnstile {
+  position: fixed; left: 50%; top: 50%; z-index: 60; display: none; width: 40rem; padding: 2rem;
+  -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%);
+  background: #10162a; border-radius: 1rem; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.6); text-align: center;
+}
+.ntv-turnstile.is-visible { display: block; }
+.ntv-turnstile p { font-size: 1.2rem; color: #c9d1e2; margin: 0 0 1rem; }
+
+.ntv-cf-hint {
+  position: fixed; left: 50%; bottom: 40px; z-index: 2147483647; width: 1100px; max-width: 90%;
+  -webkit-transform: translateX(-50%); transform: translateX(-50%);
+  background: #10162a; color: #e9edf5; border-radius: 16px; padding: 22px 30px;
+  font: 24px/1.45 Roboto, Arial, sans-serif; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+.ntv-cf-hint strong { display: block; font-size: 28px; margin-bottom: 6px; color: #a8c4ff; }

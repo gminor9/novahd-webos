@@ -1,0 +1,121 @@
+name: Build, release and publish repository
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: |
+          npm ci
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Build and check Chromium 53 (webOS 4.4) compatibility
+        run: |
+          npm run build
+          npm run check
+
+      - name: End-to-end test (D-pad, BACK, playback, hls.js PNG segments)
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: node test/e2e.js --shots e2e-shots
+
+      - name: Package .ipk
+        run: node scripts/package.js
+
+      - id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: novahd-webos-${{ steps.meta.outputs.version }}
+          path: |
+            out/*.ipk
+            e2e-shots/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  release:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: novahd-webos-${{ needs.build.outputs.version }}
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      # A version is released once. Later pushes without a version bump republish the
+      # repository index against the already released .ipk so its sha256 stays valid.
+      - name: Create release or reuse the existing one
+        run: |
+          TAG="v$VERSION"
+          IPK="io.github.gminor9.novahd_${VERSION}_all.ipk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists; reusing its .ipk"
+            rm -f out/*.ipk
+            gh release download "$TAG" -p "$IPK" -D out
+            node scripts/gen-repo.js
+          else
+            node scripts/gen-repo.js
+            gh release create "$TAG" "out/$IPK" \
+              "out/repo/io.github.gminor9.novahd.manifest.json" \
+              "out/repo/apps.json" \
+              --title "NOVA for webOS $TAG" \
+              --notes "Install from Homebrew Channel with the repository URL https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/apps.json, or manually with \`ares-install $IPK\`."
+          fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out/repo
+
+  pages:
+    needs: release
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+
+      - if: steps.deploy.outcome != 'success'
+        run: |
+          echo "::warning::GitHub Pages deploy failed. Enable Pages (Settings > Pages > Source: GitHub Actions) and re-run this workflow. Until then use https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/apps.json"

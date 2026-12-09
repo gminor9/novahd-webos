@@ -1,1 +1,144 @@
-# novahd-webos
+# NOVA for webOS
+
+An unofficial LG webOS TV app for [NOVA (novahd.cc)](https://novahd.cc/): browse, search and play
+movies and series with the TV remote. It runs on **webOS 4.4 and newer** (Chromium 53 engine and up)
+and installs from **Homebrew Channel** on rooted TVs.
+
+| Home | Series | Player |
+| --- | --- | --- |
+| ![Home in Chromium 53](docs/novahd-webos-home-chromium53.png) | ![Series page](docs/novahd-webos-series.png) | ![Player](docs/novahd-webos-player.png) |
+
+Screenshots come from the test suite (mock API data with generated posters); the home screen is rendered by Chromium 53.
+
+## Install with Homebrew Channel
+
+1. On the TV, open **Homebrew Channel**, then **Settings**.
+2. Under **Add repository**, enter:
+
+   ```
+   https://gminor9.github.io/novahd-webos/apps.json
+   ```
+
+   If GitHub Pages isn't enabled on this repository yet, use the release mirror instead:
+
+   ```
+   https://github.com/gminor9/novahd-webos/releases/latest/download/apps.json
+   ```
+
+3. Go back to the package list, open **NOVA** and choose **Install**. Updates show up in Homebrew
+   Channel whenever a new version is released.
+
+## Manual install (fallback)
+
+Download `io.github.gminor9.novahd_<version>_all.ipk` from the
+[latest release](https://github.com/gminor9/novahd-webos/releases/latest), then either:
+
+- **webOS CLI** (`npm install -g @webos-tools/cli`), with Developer Mode or a rooted TV registered
+  through `ares-setup-device`:
+
+  ```sh
+  ares-install --device tv io.github.gminor9.novahd_1.0.0_all.ipk
+  ares-launch --device tv io.github.gminor9.novahd
+  ```
+
+- **Rooted TV over SSH**: copy the file to `/tmp` and run
+
+  ```sh
+  luna-send-pub -i 'luna://com.webos.appInstallService/dev/install' \
+    '{"id":"io.github.gminor9.novahd","ipkUrl":"/tmp/io.github.gminor9.novahd_1.0.0_all.ipk","subscribe":true}'
+  ```
+
+## Remote control
+
+| Key | Action |
+| --- | --- |
+| Arrows / OK | Move focus / select |
+| BACK | Close menu, go back; press twice on Home to exit |
+| Play, Pause, Play/Pause | Playback control |
+| Left / Right in the player | Seek 10 s (when the controls are hidden or the seek bar is focused) |
+| Fast-forward / Rewind | Seek 30 s |
+| Stop | Leave the player |
+| Channel Up | Next episode |
+| Red / Green / Yellow / Blue | Home / Search / Movies / Series |
+
+The Magic Remote pointer works everywhere too.
+
+## How it works
+
+novahd.cc is a single-page app behind Cloudflare. The site itself can't be used on webOS 4.4: it
+ships only `<script type="module">` bundles, which need Chrome 61+, and it isn't built for a
+D-pad. It also sends `X-Frame-Options: DENY`, so it can't be framed, and its API is same-origin
+behind Cloudflare, so an app can't call it from its own origin either.
+
+The app therefore runs **on the site's origin with its own TV interface**:
+
+1. The launcher (`index.html`) navigates to `https://novahd.cc/`.
+2. A webOS user script (`webOSUserScripts/userScript.js`, injected by the web app manager)
+   stops the site's own scripts, ad and pop-under scripts from loading. Cloudflare's challenge
+   scripts are still allowed. It then replaces the page with a TV interface written in ES5.
+3. That interface talks to the site's same-origin JSON API (`/api/trending`, `/api/movies`,
+   `/api/shows/:id`, `/api/search`, `/api/sources`, ...), so it passes the site's Cloudflare
+   session and `nova_vid` visitor id.
+4. Playback uses a bundled **hls.js 1.5** (ES5 build). NOVA's HLS segments are MPEG-TS wrapped
+   in a fake PNG header, so a custom fragment loader strips the wrapper before hls.js demuxes it.
+   This is also why the TV's native HLS player can't play these streams. Progressive MP4
+   sources are preferred when the site offers them. A source that errors or stalls fails over
+   to the next one.
+
+Watch progress, the last episode watched and "Continue watching" are stored locally on the TV.
+
+## webOS 4.4 (Chromium 53) notes
+
+- All shipped JavaScript is ES5. `npm run check` parses it with acorn in ES5 mode and rejects
+  newer browser APIs. The CSS avoids features Chromium 53 doesn't have: flex `gap`, grid,
+  `aspect-ratio`, `inset`, `position: sticky` and custom properties.
+- The test suite runs the real UI in **Chromium 53.0.2785** (`test/e2e-chromium53.js`).
+  Navigation, BACK, progressive playback, subtitles, search and exit all pass there. So do the
+  PNG-segment unwrapping and hls.js's MPEG-TS demuxing.
+- **Codecs:** H.264/AAC through Media Source Extensions works on webOS 4.4, which covers NOVA's
+  HLS and MP4 streams. HEVC, AV1 and VP9 streams through MSE are generally not supported on
+  4.4. If a provider serves one, the player shows an error and you can pick another source.
+- **HLS** always goes through hls.js, because the PNG-wrapped segments can't be played by the
+  native player on any webOS version.
+- **Cloudflare/Turnstile:** if the site shows a "verify you are human" page, use the Magic Remote
+  pointer to tick the box; the TV UI loads once it passes. Turnstile's support for Chromium 53
+  isn't guaranteed. If the challenge never passes on a 4.4 TV, the site can't be used there.
+- 4K, HDR and Dolby Vision aren't available, since streams are played through MSE in the browser
+  engine.
+
+## Limitations
+
+- Unofficial and unaffiliated with NOVA. It relies on the site's undocumented API, so site
+  changes can break it until the app is updated.
+- The site can block or rate-limit at any time. Its own limits are passed through as messages:
+  sign-in/paywall (HTTP 402), stream limits and source timeouts (HTTP 429).
+- No DRM is involved (none was observed on the site). If the site adds DRM, playback will stop
+  working.
+- The site's ads and pop-unders don't load, because the app doesn't run the site's scripts.
+- English interface only. Tested in desktop Chrome and Chromium 53 against a local mock of the
+  API, not yet on a physical TV.
+
+## Development
+
+```sh
+npm ci
+npm run build        # dist/ (app + user script)
+npm run check        # Chromium 53 / ES5 compatibility checks
+node test/e2e.js     # end-to-end test in Chrome against test/mock-server.js (needs ffmpeg)
+CHROMIUM53=/path/to/chrome-linux/chrome node test/e2e-chromium53.js   # same, in Chromium 53
+node scripts/package.js   # out/io.github.gminor9.novahd_<version>_all.ipk
+node scripts/gen-repo.js  # out/repo/ (Homebrew Channel index)
+```
+
+`test/e2e.js` accepts `--shots <dir>` and `--video <dir>`. The mock server serves the real
+catalogue titles with generated posters and test streams, including PNG-wrapped HLS.
+
+### Releasing
+
+`.github/workflows/build.yml` builds, checks, tests and packages on every push and pull request.
+On `main`, if `v<version>` from `package.json` isn't released yet, it creates the GitHub release
+(`.ipk`, manifest and `apps.json`). It then deploys the Homebrew Channel index to GitHub Pages.
+To ship an update, bump `version` in `package.json` and merge.
+
+**One-time setup:** in the repository's **Settings > Pages**, set **Source** to **GitHub Actions**,
+then re-run the workflow on `main`.
