@@ -1,6 +1,6 @@
 {
   "name": "novahd-webos",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "NOVA (novahd.cc) for LG webOS TVs, installable from Homebrew Channel",
   "license": "MIT",

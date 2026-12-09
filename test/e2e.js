@@ -17,8 +17,8 @@ const videoDir = arg('--video');
 const shotsDir = arg('--shots');
 
 const CHROME = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/local/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
-const KEYS = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 461, GREEN: 404, RED: 403, PLAY: 415, PAUSE: 19 };
-const LABEL = { 37: '\u25C0', 38: '\u25B2', 39: '\u25B6', 40: '\u25BC', 13: 'OK', 461: 'BACK', 404: 'GREEN', 403: 'RED', 415: 'PLAY', 19: 'PAUSE' };
+const KEYS = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 461, GREEN: 404, RED: 403, BLUE: 406, PLAY: 415, PAUSE: 19 };
+const LABEL = { 37: '\u25C0', 38: '\u25B2', 39: '\u25B6', 40: '\u25BC', 13: 'OK', 461: 'BACK', 404: 'GREEN', 403: 'RED', 406: 'BLUE', 415: 'PLAY', 19: 'PAUSE' };
 
 let passed = 0;
 function ok(cond, msg) {
@@ -136,6 +136,79 @@ async function main() {
   ok(!(await page.$('.ntv-detail')), 'BACK closes the title page');
   ok(/Project Hail Mary/.test((await focused()).text), 'focus restored to the card after BACK');
 
+  console.log('OK delivery quirks on webOS');
+  const detailTitle = () => page.evaluate(() => { const t = document.querySelector('.ntv-detail-title'); return t ? t.textContent : null; });
+  const closeDetail = async () => { await press(KEYS.BACK, 600); return !(await page.$('.ntv-detail')); };
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await page.waitForTimeout(900);
+  ok(await detailTitle() === 'Project Hail Mary', 'OK delivered only as keyup (no keydown) opens the title');
+  ok(await closeDetail(), 'BACK closes it again');
+
+  // OK in Magic Remote pointer mode: a click at the (hidden) cursor position, here empty space.
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1880, y: 1060, button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1880, y: 1060, button: 'left', clickCount: 1 });
+  await page.waitForTimeout(900);
+  ok(await detailTitle() === 'Project Hail Mary', 'OK arriving as a click on empty space opens the focused card');
+  ok(await closeDetail(), 'BACK closes it again');
+
+  await page.evaluate(() => { document.querySelector('.ntv-main').appendChild(Object.assign(document.createElement('input'), { className: 'stray' })).focus(); });
+  await press(KEYS.ENTER, 900);
+  ok(await detailTitle() === 'Project Hail Mary', 'OK still opens the card when a stray input holds DOM focus');
+  ok(await closeDetail(), 'BACK closes it again');
+  await page.evaluate(() => { const s = document.querySelector('input.stray'); s.parentNode.removeChild(s); });
+
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(90);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, autoRepeat: true });
+  }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await page.waitForTimeout(900);
+  ok(await page.evaluate(() => document.querySelectorAll('.ntv-detail').length) === 1, 'holding OK opens one title page, not several');
+  ok(await closeDetail(), 'one BACK returns home');
+  await press(KEYS.ENTER, 900);
+  ok(await detailTitle() === 'Project Hail Mary', 'next OK press after a hold still works');
+  ok(await closeDetail(), 'BACK closes it again');
+
+  console.log('Failures are visible');
+  await setMode('detail=html');
+  await press(KEYS.ENTER, 1200);
+  ok(await detailTitle() === 'Project Hail Mary', 'title page opens from card data even if the detail API fails');
+  ok(await page.evaluate(() => /web page instead of data/.test(document.querySelector('.ntv-detail .ntv-error').textContent)), 'HTML-instead-of-JSON shows an error panel');
+  ok(await page.evaluate(() => /Could not load details/.test(document.getElementById('ntv-toast').textContent)), '...and a toast');
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 405, nativeVirtualKeyCode: 405 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 405, nativeVirtualKeyCode: 405 });
+  await page.waitForTimeout(400);
+  const dbgText = await page.evaluate(() => { const d = document.getElementById('ntv-debug'); return d ? d.textContent : ''; });
+  ok(/API-ERROR\s+GET \/api\/movies\/\d+ \u2192 format 200/.test(dbgText) && /OK\s+keydown/.test(dbgText), 'YELLOW shows diagnostics with the failed API call and the OK press');
+  await shot('04-diagnostics.png');
+  await press(KEYS.BACK, 400);
+  ok(!(await page.$('#ntv-debug')) && !!(await page.$('.ntv-detail')), 'BACK closes diagnostics first');
+  ok(await closeDetail(), 'BACK closes the title page');
+  await setMode('detail=fail500');
+  await press(KEYS.ENTER, 1200);
+  ok(await page.evaluate(() => /HTTP 500/.test(document.querySelector('.ntv-detail .ntv-error').textContent)), 'HTTP 500 shows an error panel with the status');
+  ok(await closeDetail(), 'BACK closes it');
+  await setMode('detail=odd');
+  await press(KEYS.ENTER, 1200);
+  ok(await page.evaluate(() => /Drama, Thriller/.test(document.querySelector('.ntv-detail-genres').textContent) && !document.querySelector('.ntv-detail .ntv-error')),
+    'unexpected field shapes (wrapped result, string genres/cast) still render');
+  ok(await closeDetail(), 'BACK closes it');
+  await setMode('detail=ok');
+  const xy = await page.evaluate(() => {
+    const c = document.querySelector('.ntv-card');
+    c.__orig = c.ntvAction;
+    c.ntvAction = function () { throw new TypeError('boom from test'); };
+    const r = c.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  });
+  await page.mouse.click(xy[0], xy[1]);
+  await page.waitForTimeout(500);
+  ok(await page.evaluate(() => /boom from test/.test(document.getElementById('ntv-toast').textContent)), 'an exception while opening shows a toast instead of failing silently');
+  ok(await page.evaluate(() => document.querySelectorAll('.ntv-detail').length === 0), 'and leaves the UI usable');
+  await page.evaluate(() => { const c = document.querySelector('.ntv-card'); c.ntvAction = c.__orig; });
+  await press(KEYS.UP, 300);
+
   console.log('Search (GREEN key + on-screen typing)');
   await press(KEYS.GREEN, 500);
   ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ntv-input')), 'GREEN opens Search with the input focused');
@@ -181,6 +254,11 @@ async function main() {
   await press(KEYS.ENTER, 500);
   await page.waitForFunction(() => { const v = document.querySelector('.ntv-video'); return v && v.currentTime > 2; }, null, { timeout: 25000 });
   ok(true, 'HLS episode plays through hls.js with PNG segment unwrapping');
+  ok(await page.evaluate(() => document.querySelector('.ntv-detail').childElementCount === 0 && document.querySelectorAll('.ntv-main img[src]').length === 0),
+    'low memory: the title page and home images under the player are released');
+  await page.waitForTimeout(3000);
+  const buf = await page.$eval('.ntv-video', (v) => ({ t: v.currentTime, end: v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0, d: v.duration }));
+  ok(buf.end - buf.t <= 18 && buf.end < buf.d - 2, 'low memory: hls.js buffers only a short window ahead (' + buf.t.toFixed(1) + 's played, buffered to ' + buf.end.toFixed(1) + 's of ' + buf.d.toFixed(1) + 's)');
   ok(/Falcon/.test(await page.$eval('.ntv-osd-src', (e) => e.textContent)), 'OSD shows the source name');
   await page.waitForFunction(() => !document.querySelector('.ntv-osd').classList.contains('is-visible'), null, { timeout: 8000 });
   ok(true, 'OSD auto-hides during playback');
@@ -210,6 +288,8 @@ async function main() {
   await press(KEYS.BACK, 300);
   await press(KEYS.BACK, 800);
   ok(!!(await page.$('.ntv-detail')) && !(await page.$('.ntv-player')), 'BACK leaves the player to the series page');
+  ok(await page.evaluate(() => document.getElementsByTagName('video').length === 0), 'video element and hls.js are gone after leaving the player');
+  ok(/2\.2/.test((await focused()).text), 'the rebuilt series page restores focus to the episode');
   const prog = await page.evaluate(() => JSON.parse(localStorage.getItem('ntv_progress') || '{}')['show:2000:2:2']);
   ok(prog && prog.t >= 0 && prog.d > 20, 'watch progress saved for S2E2 (' + (prog && prog.t) + 's)');
   ok(await page.evaluate(() => JSON.parse(localStorage.getItem('ntv_lastep'))['2000'].episode === 2), 'last watched episode remembered for the series');
@@ -225,6 +305,32 @@ async function main() {
   ok(/Wolf/.test(await page.$eval('.ntv-osd-src', (e) => e.textContent)), 'broken source skipped, progressive MP4 source plays');
   await press(KEYS.BACK, 300);
   await press(KEYS.BACK, 600);
+
+  console.log('Low memory mode');
+  await press(KEYS.RED, 800);
+  const lm = await page.evaluate(() => {
+    const imgs = Array.prototype.slice.call(document.querySelectorAll('.ntv-home img'));
+    return { total: imgs.length, loaded: imgs.filter((i) => i.getAttribute('src')).length,
+      small: imgs.filter((i) => /\/w185\//.test(i.getAttribute('data-src') || '')).length,
+      big: imgs.filter((i) => /\/w(342|500|780|1280)\//.test(i.getAttribute('data-src') || '') && !i.closest('.ntv-hero')).length,
+      heroBig: !!document.querySelector('.ntv-hero img[data-src*="/w1280/"]'), lite: document.documentElement.classList.contains('ntv-lite'),
+      rowMax: Math.max.apply(null, Array.prototype.map.call(document.querySelectorAll('.ntv-home .ntv-track'), (t) => t.children.length)) };
+  });
+  ok(lm.lite && lm.small > 20 && lm.big === 0 && !lm.heroBig, 'posters use w185, hero w780 (' + lm.small + ' small posters)');
+  ok(lm.loaded < lm.total, 'off-screen posters are not loaded (' + lm.loaded + ' of ' + lm.total + ')');
+  ok(lm.rowMax <= 12, 'rows are capped at 12 cards');
+  await page.evaluate(() => document.querySelectorAll('.ntv-tab')[1].ntvAction());
+  await page.waitForSelector('.ntv-browse .ntv-card');
+  const n1 = await page.$$eval('.ntv-browse .ntv-card', (l) => l.length);
+  await page.evaluate(() => { const b = Array.prototype.filter.call(document.querySelectorAll('.ntv-browse .ntv-more .ntv-btn'), (x) => /Next/.test(x.textContent))[0]; b.ntvAction(b); });
+  await page.waitForFunction(() => /Page 2 of/.test(document.querySelector('.ntv-browse .ntv-more').textContent));
+  const n2 = await page.$$eval('.ntv-browse .ntv-card', (l) => l.length);
+  ok(n2 === n1 && /ntv-card/.test((await focused()).cls), 'Movies pages are replaced, not appended (' + n1 + ' cards on page 1 and 2), focus on the first card');
+  await page.evaluate(() => document.querySelectorAll('.ntv-tab')[2].ntvAction());
+  await page.waitForTimeout(500);
+  ok((await page.$$('.ntv-browse')).length === 1 && /Series/.test(await page.$eval('.ntv-browse .ntv-pane-title', (e) => e.textContent)), 'switching tabs discards the previous browse pane');
+  await press(KEYS.BLUE, 400);
+  ok(/On/.test(await page.$eval('#ntv-setting-lowmem', (e) => e.textContent)), 'Settings shows Low memory mode: On');
 
   console.log('Exit');
   await press(KEYS.RED, 300);

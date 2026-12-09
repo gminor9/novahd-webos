@@ -75,7 +75,7 @@ html.ntv * { box-sizing: border-box; }
 }
 .ntv-btn-primary { background: #a8c4ff; color: #07090f; }
 .ntv-btn-icon { min-width: 5.5rem; text-align: center; padding: 0.9rem 1.4rem; }
-.ntv-btn.is-focused { background: #fff; color: #07090f; -webkit-transform: scale(1.08); transform: scale(1.08); box-shadow: 0 0 0 0.3rem rgba(168, 196, 255, 0.8), 0 0.6rem 2rem rgba(0, 0, 0, 0.5); }
+.ntv-btn.is-focused { background: #fff; color: #07090f; -webkit-transform: scale(1.08); transform: scale(1.08); box-shadow: 0 0 0 0.3rem rgba(168, 196, 255, 0.8); }
 .ntv-btn.is-disabled { opacity: 0.45; }
 
 .ntv-chip {
@@ -107,7 +107,7 @@ html.ntv * { box-sizing: border-box; }
 .ntv-card-title { font-size: 1.2rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ntv-card-sub { font-size: 1rem; color: #8b96ad; margin-top: 0.2rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ntv-card.is-focused { -webkit-transform: scale(1.1); transform: scale(1.1); z-index: 2; position: relative; }
-.ntv-card.is-focused .ntv-card-art { box-shadow: 0 0 0 0.3rem #fff, 0 1rem 2.4rem rgba(0, 0, 0, 0.6); }
+.ntv-card.is-focused .ntv-card-art { box-shadow: 0 0 0 0.3rem #fff; }
 .ntv-card.is-focused .ntv-card-title { color: #fff; }
 
 .ntv-filters { margin: 0 4rem 1.4rem; }
@@ -138,7 +138,7 @@ html.ntv * { box-sizing: border-box; }
 .ntv-detail-bg { position: absolute; top: 0; left: 0; right: 0; height: 42rem; background-size: cover; background-position: center top; opacity: 0.55; }
 .ntv-detail-bg:after { content: ""; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(to top, #07090f 0%, rgba(7, 9, 15, 0.4) 60%, rgba(7, 9, 15, 0.2) 100%); }
 .ntv-detail-top { position: relative; display: flex; align-items: flex-end; padding: 8rem 4rem 2rem; min-height: 38rem; }
-.ntv-detail-poster { width: 17rem; border-radius: 1rem; margin-right: 3rem; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.6); }
+.ntv-detail-poster { width: 17rem; border-radius: 1rem; margin-right: 3rem; }
 .ntv-detail-info { -webkit-box-flex: 1; flex: 1; max-width: 70rem; }
 .ntv-detail-title { font-size: 3.4rem; margin: 0 0 0.6rem; line-height: 1.1; }
 .ntv-detail-meta { font-size: 1.4rem; color: #c9d1e2; margin-bottom: 0.4rem; }
@@ -200,7 +200,7 @@ html.ntv * { box-sizing: border-box; }
 /* ---------- layers/menus ---------- */
 .ntv-layer { position: absolute; top: 0; left: 0; right: 0; bottom: 0; z-index: 10; display: none; background: rgba(0, 0, 0, 0.55); }
 .ntv-layer.is-open { display: block; }
-.ntv-menu-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 36rem; background: #10162a; padding: 3rem 2rem; box-shadow: -1rem 0 3rem rgba(0, 0, 0, 0.5); }
+.ntv-menu-panel { position: absolute; top: 0; right: 0; bottom: 0; width: 36rem; background: #10162a; padding: 3rem 2rem; border-left: 1px solid #222a40; }
 .ntv-menu-panel h2 { font-size: 1.8rem; margin: 0 0 1.4rem 1rem; }
 .ntv-menu-item { font-size: 1.35rem; padding: 1rem 1.4rem; border-radius: 0.6rem; margin-bottom: 0.4rem; color: #c9d1e2; }
 .ntv-menu-item.is-active { color: #a8c4ff; font-weight: 700; }
@@ -225,14 +225,26 @@ html.ntv * { box-sizing: border-box; }
   -webkit-transform: translate(-50%, 2rem); transform: translate(-50%, 2rem);
   background: rgba(16, 22, 42, 0.96); color: #fff; font-size: 1.4rem; padding: 1rem 2rem; border-radius: 999px;
   opacity: 0; -webkit-transition: all 0.25s ease; transition: all 0.25s ease; pointer-events: none;
-  box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5);
+  border: 1px solid #2a3350;
 }
 .ntv-toast.is-visible { opacity: 1; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+.ntv-error p.ntv-error-hint { font-size: 1.2rem; color: #9aa6c4; }
+
+.ntv-debug {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 46%; z-index: 80; overflow: hidden;
+  padding: 1.6rem 2rem; background: rgba(0, 0, 0, 0.9); color: #d8deeb; pointer-events: none;
+  font: 1rem/1.45 Menlo, Consolas, "DejaVu Sans Mono", monospace; word-wrap: break-word;
+}
+.ntv-debug-title { font-size: 1.2rem; font-weight: 700; color: #ffd84d; margin-bottom: 0.6rem; }
+.ntv-debug-line { color: #9aa6c4; margin-bottom: 0.2rem; }
+.ntv-debug-entry { margin-top: 0.4rem; }
+.ntv-debug-error, .ntv-debug-api-error { color: #ff8a8a; }
+.ntv-debug-ok, .ntv-debug-click { color: #9fe0a6; }
 
 .ntv-turnstile {
   position: fixed; left: 50%; top: 50%; z-index: 60; display: none; width: 40rem; padding: 2rem;
   -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%);
-  background: #10162a; border-radius: 1rem; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.6); text-align: center;
+  background: #10162a; border-radius: 1rem; border: 1px solid #2a3350; text-align: center;
 }
 .ntv-turnstile.is-visible { display: block; }
 .ntv-turnstile p { font-size: 1.2rem; color: #c9d1e2; margin: 0 0 1rem; }
@@ -241,6 +253,21 @@ html.ntv * { box-sizing: border-box; }
   position: fixed; left: 50%; bottom: 40px; z-index: 2147483647; width: 1100px; max-width: 90%;
   -webkit-transform: translateX(-50%); transform: translateX(-50%);
   background: #10162a; color: #e9edf5; border-radius: 16px; padding: 22px 30px;
-  font: 24px/1.45 Roboto, Arial, sans-serif; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  font: 24px/1.45 Roboto, Arial, sans-serif; border: 1px solid #2a3350;
 }
 .ntv-cf-hint strong { display: block; font-size: 28px; margin-bottom: 6px; color: #a8c4ff; }
+
+/* ---------- images ---------- */
+.ntv-hero-bg img { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
+.ntv-detail-bg img { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
+img.ntv-detail-poster { height: 25.5rem; object-fit: cover; background: #151b2b; }
+.ntv-page-label { display: inline-block; vertical-align: middle; margin: 0 2rem; color: #9aa6c4; font-size: 1.3rem; }
+.ntv-more .ntv-btn { margin: 0 0.6rem; }
+.ntv-setting-note { margin-left: 1.6rem; color: #9aa6c4; font-size: 1.15rem; }
+
+/* ---------- low memory mode: no animation, scaling or soft shadows ---------- */
+.ntv-lite .ntv-f, .ntv-lite .ntv-toast, .ntv-lite .ntv-osd, .ntv-lite .ntv-subs { -webkit-transition: none; transition: none; }
+.ntv-lite .ntv-card.is-focused, .ntv-lite .ntv-btn.is-focused, .ntv-lite .ntv-chip.is-focused { -webkit-transform: none; transform: none; }
+.ntv-lite .ntv-rank { text-shadow: 0.15rem 0.15rem 0 #000; }
+.ntv-lite .ntv-subs span { text-shadow: none; }
+.ntv-lite .ntv-detail-bg { background: #0d1220; }
