@@ -13,7 +13,7 @@ const root = path.join(__dirname, '..');
 const media = path.join(__dirname, '.media');
 const PORT = Number(process.env.PORT || 8123);
 const TEST_HOST = 'novahd.test';
-const mode = { progressive: process.env.PROGRESSIVE || 'mp4', sources: process.env.SOURCES || 'hls' };
+const mode = { detail: 'ok', progressive: process.env.PROGRESSIVE || 'mp4', sources: process.env.SOURCES || 'hls' };
 
 // Titles, years and ratings as listed on novahd.cc (Dec 2026); art is generated locally.
 const MOVIES = [
@@ -126,6 +126,7 @@ const server = http.createServer(function (req, res) {
   if (p === '/__set') {
     if (q.get('sources')) mode.sources = q.get('sources');
     if (q.get('progressive')) mode.progressive = q.get('progressive');
+    if (q.get('detail')) mode.detail = q.get('detail');
     return json(res, 200, mode);
   }
   if (p === '/__ntv/userScript.js') {
@@ -165,7 +166,15 @@ const server = http.createServer(function (req, res) {
     if (p === '/api/trending') return json(res, 200, { results: [MOVIES[0], SHOWS[0], MOVIES[1], MOVIES[2], SHOWS[1], MOVIES[3], SHOWS[2], MOVIES[4], MOVIES[5], SHOWS[3]] });
     if (p === '/api/movies') return json(res, 200, { results: sorted(MOVIES).slice(0, Number(q.get('limit')) || 20), totalPages: q.get('page') ? 2 : 1 });
     if (p === '/api/shows') return json(res, 200, { results: sorted(SHOWS), totalPages: 1 });
-    let m = /^\/api\/movies\/(\d+)$/.exec(p);
+    let m = /^\/api\/(movies|shows)\/(\d+)$/.exec(p);
+    // Failure shapes seen on live sites: SPA shell instead of JSON, server errors, odd field types.
+    if (m && mode.detail === 'html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end('<!doctype html><html><body><div id="app"></div></body></html>'); }
+    if (m && mode.detail === 'fail500') return json(res, 500, { error: 'upstream' });
+    if (m && mode.detail === 'odd') {
+      const base = (m[1] === 'movies' ? MOVIES : SHOWS).find((x) => x.tmdbId === +m[2]);
+      return json(res, 200, { result: Object.assign({}, base, { genres: 'Drama, Thriller', cast: 'Someone Famous', director: { name: 'A Director' }, runtime: null, seasons: m[1] === 'shows' ? {} : undefined }) });
+    }
+    m = /^\/api\/movies\/(\d+)$/.exec(p);
     if (m) { const it = MOVIES.find((x) => x.tmdbId === +m[1]); return it ? json(res, 200, it) : json(res, 404, {}); }
     m = /^\/api\/shows\/(\d+)$/.exec(p);
     if (m) { const it = SHOWS.find((x) => x.tmdbId === +m[1]); return it ? json(res, 200, showDetail(it)) : json(res, 404, {}); }

@@ -136,6 +136,79 @@ async function main() {
   ok(!(await page.$('.ntv-detail')), 'BACK closes the title page');
   ok(/Project Hail Mary/.test((await focused()).text), 'focus restored to the card after BACK');
 
+  console.log('OK delivery quirks on webOS');
+  const detailTitle = () => page.evaluate(() => { const t = document.querySelector('.ntv-detail-title'); return t ? t.textContent : null; });
+  const closeDetail = async () => { await press(KEYS.BACK, 600); return !(await page.$('.ntv-detail')); };
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await page.waitForTimeout(900);
+  ok(await detailTitle() === 'Project Hail Mary', 'OK delivered only as keyup (no keydown) opens the title');
+  ok(await closeDetail(), 'BACK closes it again');
+
+  // OK in Magic Remote pointer mode: a click at the (hidden) cursor position, here empty space.
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1880, y: 1060, button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1880, y: 1060, button: 'left', clickCount: 1 });
+  await page.waitForTimeout(900);
+  ok(await detailTitle() === 'Project Hail Mary', 'OK arriving as a click on empty space opens the focused card');
+  ok(await closeDetail(), 'BACK closes it again');
+
+  await page.evaluate(() => { document.querySelector('.ntv-main').appendChild(Object.assign(document.createElement('input'), { className: 'stray' })).focus(); });
+  await press(KEYS.ENTER, 900);
+  ok(await detailTitle() === 'Project Hail Mary', 'OK still opens the card when a stray input holds DOM focus');
+  ok(await closeDetail(), 'BACK closes it again');
+  await page.evaluate(() => { const s = document.querySelector('input.stray'); s.parentNode.removeChild(s); });
+
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  for (let i = 0; i < 6; i++) {
+    await page.waitForTimeout(90);
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, autoRepeat: true });
+  }
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await page.waitForTimeout(900);
+  ok(await page.evaluate(() => document.querySelectorAll('.ntv-detail').length) === 1, 'holding OK opens one title page, not several');
+  ok(await closeDetail(), 'one BACK returns home');
+  await press(KEYS.ENTER, 900);
+  ok(await detailTitle() === 'Project Hail Mary', 'next OK press after a hold still works');
+  ok(await closeDetail(), 'BACK closes it again');
+
+  console.log('Failures are visible');
+  await setMode('detail=html');
+  await press(KEYS.ENTER, 1200);
+  ok(await detailTitle() === 'Project Hail Mary', 'title page opens from card data even if the detail API fails');
+  ok(await page.evaluate(() => /web page instead of data/.test(document.querySelector('.ntv-detail .ntv-error').textContent)), 'HTML-instead-of-JSON shows an error panel');
+  ok(await page.evaluate(() => /Could not load details/.test(document.getElementById('ntv-toast').textContent)), '...and a toast');
+  await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: 405, nativeVirtualKeyCode: 405 });
+  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 405, nativeVirtualKeyCode: 405 });
+  await page.waitForTimeout(400);
+  const dbgText = await page.evaluate(() => { const d = document.getElementById('ntv-debug'); return d ? d.textContent : ''; });
+  ok(/API-ERROR\s+GET \/api\/movies\/\d+ \u2192 format 200/.test(dbgText) && /OK\s+keydown/.test(dbgText), 'YELLOW shows diagnostics with the failed API call and the OK press');
+  await shot('04-diagnostics.png');
+  await press(KEYS.BACK, 400);
+  ok(!(await page.$('#ntv-debug')) && !!(await page.$('.ntv-detail')), 'BACK closes diagnostics first');
+  ok(await closeDetail(), 'BACK closes the title page');
+  await setMode('detail=fail500');
+  await press(KEYS.ENTER, 1200);
+  ok(await page.evaluate(() => /HTTP 500/.test(document.querySelector('.ntv-detail .ntv-error').textContent)), 'HTTP 500 shows an error panel with the status');
+  ok(await closeDetail(), 'BACK closes it');
+  await setMode('detail=odd');
+  await press(KEYS.ENTER, 1200);
+  ok(await page.evaluate(() => /Drama, Thriller/.test(document.querySelector('.ntv-detail-genres').textContent) && !document.querySelector('.ntv-detail .ntv-error')),
+    'unexpected field shapes (wrapped result, string genres/cast) still render');
+  ok(await closeDetail(), 'BACK closes it');
+  await setMode('detail=ok');
+  const xy = await page.evaluate(() => {
+    const c = document.querySelector('.ntv-card');
+    c.__orig = c.ntvAction;
+    c.ntvAction = function () { throw new TypeError('boom from test'); };
+    const r = c.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  });
+  await page.mouse.click(xy[0], xy[1]);
+  await page.waitForTimeout(500);
+  ok(await page.evaluate(() => /boom from test/.test(document.getElementById('ntv-toast').textContent)), 'an exception while opening shows a toast instead of failing silently');
+  ok(await page.evaluate(() => document.querySelectorAll('.ntv-detail').length === 0), 'and leaves the UI usable');
+  await page.evaluate(() => { const c = document.querySelector('.ntv-card'); c.ntvAction = c.__orig; });
+  await press(KEYS.UP, 300);
+
   console.log('Search (GREEN key + on-screen typing)');
   await press(KEYS.GREEN, 500);
   ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ntv-input')), 'GREEN opens Search with the input focused');

@@ -123,6 +123,22 @@ async function main() {
   await press(461, 600);
   ok(/Breaking Bad/.test(await focused()) && !(await evaluate("!!document.querySelector('.ntv-detail')")), 'BACK (461) returns with focus restored');
 
+  console.log('OK delivery quirks');
+  const detailOpen = () => evaluate("!!document.querySelector('.ntv-detail') && /Breaking Bad/.test(document.querySelector('.ntv-detail-title').textContent)");
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await sleep(900);
+  ok(await detailOpen(), 'OK delivered only as keyup opens the title');
+  await press(461, 600);
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 1880, y: 1060, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 1880, y: 1060, button: 'left', clickCount: 1 });
+  await sleep(900);
+  ok(await detailOpen(), 'OK arriving as a click on empty space (Magic Remote pointer mode) opens the focused card');
+  await press(405, 400);
+  ok(/OK\s+click \(OK\)/.test(await evaluate("(document.getElementById('ntv-debug')||{}).textContent||''")), 'YELLOW diagnostics overlay works on Chromium 53');
+  await press(405, 300);
+  await press(461, 600);
+  ok(!(await evaluate("!!document.querySelector('.ntv-detail') || !!document.getElementById('ntv-debug')")), 'back on Home');
+
   console.log('Playback');
   await press(37);
   await press(13, 1200);

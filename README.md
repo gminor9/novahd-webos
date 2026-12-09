@@ -60,9 +60,19 @@ Download `io.github.gminor9.novahd_<version>_all.ipk` from the
 | Fast-forward / Rewind | Seek 30 s |
 | Stop | Leave the player |
 | Channel Up | Next episode |
-| Red / Green / Yellow / Blue | Home / Search / Movies / Series |
+| Red / Green / Blue | Home / Search / Settings |
+| Yellow | Diagnostics overlay (press again or BACK to close) |
 
-The Magic Remote pointer works everywhere too.
+The Magic Remote pointer works everywhere too. If the remote is in pointer mode (cursor visible or
+recently used), OK opens whatever has the focus ring, not what's under the cursor.
+
+## Troubleshooting
+
+Press **Yellow** (or **Settings > Diagnostics**) to open the diagnostics overlay. It lists the app
+version, the TV's browser engine, the focused item, the last key code received, and the latest
+errors, API calls (with HTTP status and the start of any error response) and OK presses. The overlay
+doesn't block the remote, so you can leave it open and press OK on a title to see what happens.
+Errors also appear as on-screen messages; nothing fails silently.
 
 ## How it works
 

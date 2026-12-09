@@ -228,6 +228,18 @@ html.ntv * { box-sizing: border-box; }
   box-shadow: 0 0.6rem 2rem rgba(0, 0, 0, 0.5);
 }
 .ntv-toast.is-visible { opacity: 1; -webkit-transform: translate(-50%, 0); transform: translate(-50%, 0); }
+.ntv-error p.ntv-error-hint { font-size: 1.2rem; color: #9aa6c4; }
+
+.ntv-debug {
+  position: fixed; top: 0; right: 0; bottom: 0; width: 46%; z-index: 80; overflow: hidden;
+  padding: 1.6rem 2rem; background: rgba(0, 0, 0, 0.9); color: #d8deeb; pointer-events: none;
+  font: 1rem/1.45 Menlo, Consolas, "DejaVu Sans Mono", monospace; word-wrap: break-word;
+}
+.ntv-debug-title { font-size: 1.2rem; font-weight: 700; color: #ffd84d; margin-bottom: 0.6rem; }
+.ntv-debug-line { color: #9aa6c4; margin-bottom: 0.2rem; }
+.ntv-debug-entry { margin-top: 0.4rem; }
+.ntv-debug-error, .ntv-debug-api-error { color: #ff8a8a; }
+.ntv-debug-ok, .ntv-debug-click { color: #9fe0a6; }
 
 .ntv-turnstile {
   position: fixed; left: 50%; top: 50%; z-index: 60; display: none; width: 40rem; padding: 2rem;

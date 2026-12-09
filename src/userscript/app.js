@@ -40,6 +40,66 @@ function closest(node, cls) {
 
 function clearNode(n) { while (n && n.firstChild) n.removeChild(n.firstChild); }
 
+function describe(node) {
+  if (!node || node.nodeType !== 1) return String(node);
+  var s = node.tagName.toLowerCase();
+  if (node.id) s += '#' + node.id;
+  if (typeof node.className === 'string' && node.className) s += '.' + node.className.split(/\s+/).slice(0, 3).join('.');
+  var txt = (node.textContent || '').replace(/\s+/g, ' ').slice(0, 30);
+  return txt ? s + ' "' + txt + '"' : s;
+}
+
+/* ------------------------------------------------------------ diagnostics */
+
+// Ring buffer shown by the YELLOW-button overlay, so problems on a TV without a
+// remote inspector can be read off the screen.
+var dbg = {
+  entries: [],
+  lastKey: '',
+  panel: null,
+  log: function (kind, msg) {
+    var d = new Date();
+    var t = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ':' + ('0' + d.getSeconds()).slice(-2);
+    this.entries.push({ t: t, kind: kind, msg: String(msg).slice(0, 400) });
+    if (this.entries.length > 80) this.entries.shift();
+    if (this.panel) this.render();
+  },
+  toggle: function () {
+    if (this.panel) {
+      if (this.panel.parentNode) this.panel.parentNode.removeChild(this.panel);
+      this.panel = null;
+      return;
+    }
+    this.panel = el('div', 'ntv-debug');
+    this.panel.id = 'ntv-debug';
+    document.body.appendChild(this.panel);
+    this.render();
+  },
+  render: function () {
+    var p = this.panel;
+    clearNode(p);
+    p.appendChild(el('div', 'ntv-debug-title', 'NOVA diagnostics \u00b7 v' + NTV_VERSION + ' \u00b7 YELLOW or BACK closes'));
+    p.appendChild(el('div', 'ntv-debug-line', navigator.userAgent));
+    p.appendChild(el('div', 'ntv-debug-line', 'Page: ' + location.href));
+    p.appendChild(el('div', 'ntv-debug-line', 'Focus: ' + describe(nav.current) + ' \u00b7 DOM focus: ' + describe(document.activeElement)));
+    p.appendChild(el('div', 'ntv-debug-line', 'Last key: ' + (this.lastKey || 'none') + ' \u00b7 input mode: ' + lastInput));
+    for (var i = this.entries.length - 1; i >= 0; i--) {
+      var e = this.entries[i];
+      p.appendChild(el('div', 'ntv-debug-entry ntv-debug-' + e.kind, e.t + '  ' + e.kind.toUpperCase() + '  ' + e.msg));
+    }
+  }
+};
+
+function reportError(where, err) {
+  var msg = (err && (err.message || err.description)) || String(err);
+  dbg.log('error', where + ': ' + msg + (err && err.stack ? ' | ' + String(err.stack).split('\n').slice(1, 3).join(' ') : ''));
+  toast('Error in ' + where + ': ' + msg + '. Press YELLOW for details.', 6000);
+}
+
+function safely(where, fn) {
+  try { return fn(); } catch (err) { reportError(where, err); return undefined; }
+}
+
 function lsGet(k, d) {
   try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; }
 }
@@ -122,25 +182,48 @@ var api = {
     if (body != null) xhr.setRequestHeader('content-type', 'application/json');
     if (headers) for (var k in headers) if (headers.hasOwnProperty(k)) xhr.setRequestHeader(k, headers[k]);
     xhr.timeout = 30000;
+    var started = Date.now(), finished = false;
+    function done(err, data) {
+      if (finished) return;
+      finished = true;
+      var line = method + ' ' + url + ' \u2192 ' + (err ? (err.kind + ' ' + err.status) : xhr.status) + ' (' + (Date.now() - started) + ' ms)';
+      if (err) {
+        line += ' ' + (xhr.getResponseHeader && xhr.getResponseHeader('content-type') || '') + ' ' +
+          String(xhr.responseText || '').replace(/\s+/g, ' ').slice(0, 160);
+      }
+      dbg.log(err ? 'api-error' : 'api', line);
+      safely('API callback', function () { cb(err, data); });
+    }
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
-      var status = xhr.status, data = null;
+      var status = xhr.status, data = null, text = xhr.responseText || '';
       var ctype = xhr.getResponseHeader('content-type') || '';
+      if (status === 0) return; // network/CORS failure or timeout: reported by onerror/ontimeout
       if (status === 403 && (xhr.getResponseHeader('cf-mitigated') === 'challenge' || /text\/html/i.test(ctype))) {
-        return cb({ kind: 'challenge', status: status });
+        return done({ kind: 'challenge', status: status });
       }
-      try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null; } catch (e) { data = null; }
+      var parsed = true;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; parsed = false; }
       if (status === 401 && !retried && self.sitekey) {
+        dbg.log('api', method + ' ' + url + ' \u2192 401, attesting');
         return self.attest(function (ok) {
-          if (!ok) return cb({ kind: 'attest', status: status, data: data });
+          if (!ok) return done({ kind: 'attest', status: status, data: data });
+          finished = true;
           self.request(method, url, body, headers, cb, true);
         });
       }
-      if (status < 200 || status >= 300) return cb({ kind: 'http', status: status, data: data });
-      cb(null, data);
+      if (status < 200 || status >= 300) return done({ kind: 'http', status: status, data: data });
+      // A 200 HTML page here means the request hit the SPA shell or a challenge, not the API.
+      if (!parsed) return done({ kind: 'format', status: status });
+      done(null, data);
     };
-    xhr.ontimeout = function () { cb({ kind: 'timeout', status: 0 }); };
-    xhr.send(body != null ? JSON.stringify(body) : null);
+    xhr.onerror = function () { done({ kind: 'network', status: 0 }); };
+    xhr.ontimeout = function () { done({ kind: 'timeout', status: 0 }); };
+    try {
+      xhr.send(body != null ? JSON.stringify(body) : null);
+    } catch (err) {
+      done({ kind: 'network', status: 0, message: err && err.message });
+    }
   },
 
   get: function (url, cb) { this.request('GET', url, null, null, cb); },
@@ -358,11 +441,19 @@ var nav = {
     return t;
   },
 
-  activate: function () {
-    var t = this.current;
-    if (!t) return;
-    if (t.ntvAction) t.ntvAction(t);
+  lastActivate: 0,
+
+  // via: what triggered it (keydown, keyup, click). One OK press can arrive as both a
+  // key event and a click on webOS, so near-simultaneous activations collapse into one.
+  activate: function (via) {
+    if (!this.ensure()) { dbg.log('ok', (via || '?') + ': nothing focused'); toast('Nothing is selected. Use the arrows first.'); return; }
+    var t = this.current, now = Date.now();
+    if (now - this.lastActivate < 400) { dbg.log('ok', (via || '?') + ': ignored duplicate'); return; }
+    this.lastActivate = now;
+    dbg.log('ok', (via || '?') + ' \u2192 ' + describe(t));
+    if (t.ntvAction) safely('opening ' + describe(t), function () { t.ntvAction(t); });
     else if (t.tagName === 'INPUT') { try { t.focus(); } catch (e) { /* ignore */ } }
+    else dbg.log('ok', 'focused element has no action');
   }
 };
 
@@ -519,10 +610,14 @@ function errorBox(err, retry) {
   if (err && err.kind === 'challenge') msg = 'NOVA needs to confirm you are human (Cloudflare check).';
   else if (err && err.kind === 'attest') msg = 'NOVA\u2019s bot check did not complete on this TV.';
   else if (err && err.kind === 'timeout') msg = 'NOVA took too long to respond.';
+  else if (err && err.kind === 'network') msg = 'Could not reach NOVA (network error).';
+  else if (err && err.kind === 'format') msg = 'NOVA answered with a web page instead of data. The site may have changed.';
+  else if (!err) msg = 'NOVA returned no data for this title.';
   else if (err && err.status === 429) msg = (err.data && err.data.message) || 'NOVA is limiting requests right now. Try again later.';
   else if (err && err.status === 402) msg = 'This title is only available to NOVA members.';
   else if (err && err.status) msg += ' (HTTP ' + err.status + ')';
   box.appendChild(el('p', '', msg));
+  box.appendChild(el('p', 'ntv-error-hint', 'Press YELLOW for diagnostics.'));
   var actions = el('div', 'ntv-actions');
   if (err && err.kind === 'challenge') {
     actions.appendChild(button('Verify now', function () { location.href = '/?ntv=verify'; }, 'primary'));
@@ -798,13 +893,19 @@ function SettingsPane() {
     toast('Watch history cleared');
   }));
   list.appendChild(clearRow);
+  var diagRow = el('div', 'ntv-setting ntv-row');
+  diagRow.id = 'ntv-setting-diag';
+  diagRow.appendChild(el('span', 'ntv-setting-label', 'Troubleshooting'));
+  diagRow.appendChild(button('Diagnostics', function () { dbg.toggle(); }));
+  diagRow.appendChild(button('Reload', function () { location.reload(); }));
+  list.appendChild(diagRow);
   this.node.appendChild(list);
   var help = el('div', 'ntv-help');
   help.appendChild(el('h2', '', 'Remote controls'));
   var lines = [
     'Arrows move, OK selects, BACK goes back (press twice on Home to exit).',
     'In the player: OK play/pause, \u25C0 \u25B6 seek 10 s, \u25B2 \u25BC show controls, \u23E9 \u23EA seek 30 s.',
-    'RED: Home \u00b7 GREEN: Search \u00b7 YELLOW: Reload \u00b7 BLUE: Settings.',
+    'RED: Home \u00b7 GREEN: Search \u00b7 BLUE: Settings \u00b7 YELLOW: diagnostics (last errors, API calls and key presses).',
     'The Magic Remote pointer works everywhere too.'
   ];
   for (var k = 0; k < lines.length; k++) help.appendChild(el('p', '', lines[k]));
@@ -815,7 +916,32 @@ function SettingsPane() {
 /* ----------------------------------------------------------------- detail */
 
 function openDetail(item) {
-  app.push(new DetailView(item));
+  if (!item || item.tmdbId == null) {
+    dbg.log('error', 'card has no tmdbId: ' + JSON.stringify(item).slice(0, 200));
+    toast('This title cannot be opened (missing id). Press YELLOW for details.', 5000);
+    return;
+  }
+  dbg.log('nav', 'open ' + typeOf(item) + ' ' + item.tmdbId + ' ' + titleOf(item));
+  var view;
+  try {
+    view = new DetailView(item);
+  } catch (err) {
+    reportError('title page', err);
+    return;
+  }
+  app.push(view);
+}
+
+function namesOf(list) {
+  if (!list) return '';
+  if (typeof list === 'string') return list;
+  if (!list.length || typeof list.slice !== 'function') return '';
+  var out = [];
+  for (var i = 0; i < list.length && out.length < 5; i++) {
+    var n = list[i] && typeof list[i] === 'object' ? list[i].name : list[i];
+    if (n != null && n !== '') out.push(String(n));
+  }
+  return out.join(', ');
 }
 
 function DetailView(item) {
@@ -823,12 +949,22 @@ function DetailView(item) {
   this.type = typeOf(item);
   this.node = el('div', 'ntv-detail ntv-vscroll');
   this.render(item, true);
-  this.load();
+  var self = this;
+  safely('loading title', function () { self.load(); });
 }
 DetailView.prototype.load = function () {
   var self = this;
   api.get('/api/' + (this.type === 'show' ? 'shows' : 'movies') + '/' + this.item.tmdbId, function (err, data) {
-    if (err || !data) { if (!self.data) self.renderError(err); return; }
+    if (err || !data || typeof data !== 'object') {
+      if (!self.data) {
+        self.renderError(err);
+        toast('Could not load details' + (err && err.status ? ' (HTTP ' + err.status + ')' : err ? ' (' + err.kind + ')' : '') + '. Press YELLOW for details.', 5000);
+      }
+      return;
+    }
+    if (data.result && typeof data.result === 'object' && !data.tmdbId) data = data.result;
+    if (data.tmdbId == null) data.tmdbId = self.item.tmdbId;
+    if (!data.type) data.type = self.item.type;
     self.data = data;
     if (app.stack[app.stack.length - 1] !== self) { self.render(data, false); return; }
     var keep = nav.current && nav.current.getAttribute('data-ntv-key');
@@ -867,18 +1003,17 @@ DetailView.prototype.render = function (d, partial) {
   info.appendChild(el('h1', 'ntv-detail-title', titleOf(d)));
   var meta = [];
   if (yearOf(d)) meta.push(yearOf(d));
-  if (d.runtime) meta.push(Math.floor(d.runtime / 60) ? Math.floor(d.runtime / 60) + 'h ' + (d.runtime % 60) + 'm' : d.runtime + 'm');
+  if (d.runtime && isFinite(d.runtime)) meta.push(Math.floor(d.runtime / 60) ? Math.floor(d.runtime / 60) + 'h ' + (d.runtime % 60) + 'm' : d.runtime + 'm');
   if (d.voteAverage) meta.push('\u2605 ' + Number(d.voteAverage).toFixed(1));
   if (d.seasons && d.seasons.length) meta.push(seasonList(d).length + ' season' + (seasonList(d).length === 1 ? '' : 's'));
   info.appendChild(el('div', 'ntv-detail-meta', meta.join('  \u00b7  ')));
-  var genres = d.genres && d.genres.length ? d.genres.map(function (g) { return g && g.name ? g.name : g; }).join(', ') : '';
+  var genres = namesOf(d.genres);
   if (genres) info.appendChild(el('div', 'ntv-detail-genres', genres));
   if (d.overview) info.appendChild(el('p', 'ntv-detail-overview', d.overview));
-  if (d.director) info.appendChild(el('div', 'ntv-detail-credit', 'Director: ' + d.director));
-  if (d.cast && d.cast.length) {
-    var cast = d.cast.slice(0, 5).map(function (c) { return c && c.name ? c.name : c; }).join(', ');
-    info.appendChild(el('div', 'ntv-detail-credit', 'Starring: ' + cast));
-  }
+  var director = namesOf(d.director);
+  if (director) info.appendChild(el('div', 'ntv-detail-credit', 'Director: ' + director));
+  var cast = namesOf(d.cast);
+  if (cast) info.appendChild(el('div', 'ntv-detail-credit', 'Starring: ' + cast));
   var actions = el('div', 'ntv-actions');
   var resume = this.type === 'movie' ? progressFor('movie:' + d.tmdbId) : null;
   var play = button(resume ? '\u25B6  Resume ' + fmtTime(resume.t) : '\u25B6  Play', function () {
@@ -905,7 +1040,7 @@ DetailView.prototype.render = function (d, partial) {
   var extra = el('div', 'ntv-detail-extra');
   node.appendChild(extra);
   if (partial) extra.appendChild(spinner());
-  if (this.type === 'show' && d.seasons) this.renderSeasons(extra, d);
+  if (this.type === 'show' && d.seasons && d.seasons.length) this.renderSeasons(extra, d);
   this.recsSlot = el('div', 'ntv-recs');
   node.appendChild(this.recsSlot);
   if (this.recs && this.recs.length) this.recsSlot.appendChild(row('More like this', this.recs));
@@ -914,7 +1049,7 @@ function seasonList(d) {
   var out = [];
   for (var i = 0; i < (d.seasons || []).length; i++) {
     var s = d.seasons[i];
-    if (s && s.episodes && s.episodes.length) out.push(s);
+    if (s && s.episodes && s.episodes.length && typeof s.episodes.slice === 'function') out.push(s);
   }
   out.sort(function (a, b) {
     // Specials (season 0) go last.
@@ -1604,37 +1739,88 @@ function applyScale() {
 
 var POINTER_EVENTS = ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'auxclick', 'dblclick', 'contextmenu'];
 
+// 'key' or 'pointer'. With the Magic Remote, webOS delivers OK as a mouse click at the
+// pointer position while pointer mode is active, even after the cursor has faded out.
+var lastInput = 'key';
+var enterDownAt = 0;
+
+function keyCodeOf(e) {
+  var code = e.keyCode || e.which || 0;
+  if (!code || code === 229) {
+    var k = e.key || e.keyIdentifier || '';
+    if (k === 'Enter' || k === 'Accept' || k === 'Select') code = KEY.ENTER;
+    else if (k === 'ArrowLeft' || k === 'Left') code = KEY.LEFT;
+    else if (k === 'ArrowRight' || k === 'Right') code = KEY.RIGHT;
+    else if (k === 'ArrowUp' || k === 'Up') code = KEY.UP;
+    else if (k === 'ArrowDown' || k === 'Down') code = KEY.DOWN;
+  }
+  return code;
+}
+
+function isTyping(t) {
+  return !!(t && t.tagName === 'INPUT' && document.activeElement === t && nav.current === t);
+}
+
+function dispatchKey(code, e, via) {
+  var t = e.target, typing = isTyping(t);
+  // An input that kept DOM focus after its pane was hidden must not swallow OK/arrows.
+  var ae = document.activeElement;
+  if (!typing && ae && ae.tagName === 'INPUT' && ae !== nav.current) { try { ae.blur(); } catch (x) { /* ignore */ } }
+  if (code === KEY.YELLOW) { dbg.toggle(); return true; }
+  if (dbg.panel && code === KEY.BACK) { dbg.toggle(); return true; }
+  if (code === KEY.BACK || code === KEY.ESC || (code === KEY.BACKSPACE && !typing)) {
+    if (typing) t.blur(); else app.back();
+    return true;
+  }
+  if (typing && code !== KEY.UP && code !== KEY.DOWN && code < 400) return false; // text entry, caret, Enter
+  var top = app.stack[app.stack.length - 1];
+  if (top && top.onKey && top.onKey(code)) return true;
+  if (code === KEY.LEFT) nav.move('left');
+  else if (code === KEY.RIGHT) nav.move('right');
+  else if (code === KEY.UP) { if (typing) t.blur(); nav.move('up'); }
+  else if (code === KEY.DOWN) { if (typing) t.blur(); nav.move('down'); }
+  else if (code === KEY.ENTER) nav.activate(via);
+  else if (code === KEY.RED) app.goTab('home');
+  else if (code === KEY.GREEN) { app.goTab('search'); var inp = $('.ntv-search .ntv-input'); if (inp) nav.focus(inp); }
+  else if (code === KEY.BLUE) app.goTab('settings');
+  else return false;
+  return true;
+}
+
 function onKeyDown(e) {
   if (e.isTrusted === false) return;
-  var code = e.keyCode;
-  var t = e.target, typing = t && t.tagName === 'INPUT' && document.activeElement === t;
-  var handled = true;
+  var code = keyCodeOf(e);
+  dbg.lastKey = 'down ' + code + (e.key ? ' ' + e.key : '') + ' on ' + describe(e.target);
+  lastInput = 'key';
   document.documentElement.classList.remove('ntv-pointer');
-  if (code === KEY.BACK || code === KEY.ESC || (code === KEY.BACKSPACE && !typing)) {
-    if (typing) { t.blur(); } else app.back();
-  } else if (typing && code !== KEY.UP && code !== KEY.DOWN && code < 400) {
-    // Text entry, caret movement and Enter belong to the input.
-    handled = false;
-  } else {
-    var top = app.stack[app.stack.length - 1];
-    if (top && top.onKey && top.onKey(code)) { /* consumed by view */ }
-    else if (code === KEY.LEFT) nav.move('left');
-    else if (code === KEY.RIGHT) nav.move('right');
-    else if (code === KEY.UP) { if (typing) t.blur(); nav.move('up'); }
-    else if (code === KEY.DOWN) { if (typing) t.blur(); nav.move('down'); }
-    else if (code === KEY.ENTER) nav.activate();
-    else if (code === KEY.RED) app.goTab('home');
-    else if (code === KEY.GREEN) { app.goTab('search'); var inp = $('.ntv-search .ntv-input'); if (inp) nav.focus(inp); }
-    else if (code === KEY.YELLOW) location.reload();
-    else if (code === KEY.BLUE) app.goTab('settings');
-    else handled = false;
+  if (code === KEY.ENTER) {
+    // Holding OK auto-repeats; one press opens one thing. Time-based so a firmware that
+    // never sends keyup for OK cannot lock it.
+    var now = Date.now();
+    if (e.repeat || (enterDownAt && now - enterDownAt < 650)) {
+      enterDownAt = now;
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
+    enterDownAt = now;
   }
-  if (handled) {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  } else {
-    e.stopImmediatePropagation();
-  }
+  var handled = safely('key ' + code, function () { return dispatchKey(code, e, 'keydown'); });
+  if (handled) e.preventDefault();
+  e.stopImmediatePropagation();
+  if (dbg.panel) dbg.render();
+}
+
+// Some remotes/firmware deliver OK only as keyup; act on it when no keydown came first.
+function onKeyUp(e) {
+  if (e.isTrusted === false) return;
+  var code = keyCodeOf(e);
+  e.stopImmediatePropagation();
+  if (code !== KEY.ENTER) return;
+  var hadDown = enterDownAt && Date.now() - enterDownAt < 3000;
+  enterDownAt = 0;
+  if (hadDown) return;
+  dbg.lastKey = 'up ' + code + ' (no keydown) on ' + describe(e.target);
+  if (isTyping(e.target)) return;
+  if (safely('key up ' + code, function () { return dispatchKey(code, e, 'keyup'); })) e.preventDefault();
 }
 
 function onPointer(e) {
@@ -1644,14 +1830,23 @@ function onPointer(e) {
   var inTurnstile = closest(e.target, 'ntv-turnstile');
   if (inTurnstile) return;
   e.stopImmediatePropagation();
-  if (!isInput) e.preventDefault();
-  if (e.type === 'click' && target) {
+  // Cancelling touch events would suppress the click that follows them.
+  if (!isInput && e.type.indexOf('touch') !== 0) e.preventDefault();
+  if (e.type !== 'click') return;
+  dbg.log('click', 'on ' + describe(e.target) + ' (mode ' + lastInput + ', focus ' + describe(nav.current) + ')');
+  if (isInput) { if (target) nav.focus(target); return; }
+  if (target && (lastInput === 'pointer' || !nav.current)) {
     nav.focus(target);
-    if (!isInput) nav.activate();
+    nav.activate('click');
+  } else if (nav.current) {
+    // OK pressed in pointer mode: the click lands wherever the hidden cursor was, but
+    // the user means the item with the focus ring.
+    nav.activate('click (OK)');
   }
 }
 
 function onMouseMove(e) {
+  lastInput = 'pointer';
   document.documentElement.classList.add('ntv-pointer');
   var target = closest(e.target, 'ntv-f');
   if (target && target !== nav.current) nav.focus(target, { noKeyboard: true });
@@ -1725,7 +1920,17 @@ function mountUi() {
 function boot() {
   api.vid = visitorId();
   window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('keyup', function (e) { if (e.isTrusted !== false) e.stopImmediatePropagation(); }, true);
+  window.addEventListener('keyup', onKeyUp, true);
+  window.addEventListener('error', function (e) {
+    if (e.target && e.target !== window) return; // failed images/scripts
+    reportError('script', e.error || e.message);
+  });
+  document.addEventListener('cursorStateChange', function (e) {
+    var visible = e.detail && e.detail.visibility;
+    dbg.log('nav', 'Magic Remote cursor ' + (visible ? 'shown' : 'hidden'));
+    if (!visible) { lastInput = 'key'; document.documentElement.classList.remove('ntv-pointer'); }
+  }, true);
+  dbg.log('nav', 'NOVA TV v' + NTV_VERSION + ' started on ' + location.href);
   for (var i = 0; i < POINTER_EVENTS.length; i++) window.addEventListener(POINTER_EVENTS[i], onPointer, true);
   window.addEventListener('mousemove', onMouseMove, true);
   document.addEventListener('webOSRelaunch', function () { /* keep current state on relaunch */ }, true);
