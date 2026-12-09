@@ -49,17 +49,28 @@ jobs:
       - id: meta
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
+      # Dry run of the release job's index generation so pull requests catch breakage.
+      - name: Generate Homebrew Channel index
+        run: node scripts/gen-repo.js
+
+      # One path per artifact: with several paths, upload-artifact keeps their common
+      # parent directory, which nests the .ipk under out/out/ on download.
       - uses: actions/upload-artifact@v4
         with:
-          name: novahd-webos-${{ steps.meta.outputs.version }}
-          path: |
-            out/*.ipk
-            e2e-shots/
+          name: ipk
+          path: out/*.ipk
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2e-shots
+          path: e2e-shots/
 
   release:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -67,13 +78,14 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
-          name: novahd-webos-${{ needs.build.outputs.version }}
+          name: ipk
           path: out
 
       - uses: actions/download-artifact@v4
@@ -87,35 +99,58 @@ jobs:
         run: |
           TAG="v$VERSION"
           IPK="io.github.gminor9.novahd_${VERSION}_all.ipk"
+          ls -l out
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG exists; reusing its .ipk"
             rm -f out/*.ipk
             gh release download "$TAG" -p "$IPK" -D out
             node scripts/gen-repo.js
+            gh release upload "$TAG" out/repo/apps.json out/repo/io.github.gminor9.novahd.manifest.json --clobber
           else
+            test -f "out/$IPK"
             node scripts/gen-repo.js
             gh release create "$TAG" "out/$IPK" \
               "out/repo/io.github.gminor9.novahd.manifest.json" \
               "out/repo/apps.json" \
+              --latest \
               --title "NOVA for webOS $TAG" \
-              --notes "Install from Homebrew Channel with the repository URL https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/apps.json, or manually with \`ares-install $IPK\`."
+              --notes "Install from Homebrew Channel with the repository URL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/apps.json (or https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/apps.json once GitHub Pages is on), or manually with \`ares-install $IPK\`."
+          fi
+          MIRROR="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/apps.json"
+          if curl -fsSL "$MIRROR" | grep -q "\"version\": \"$VERSION\""; then
+            echo "Mirror OK: $MIRROR"
+          else
+            echo "::warning::$MIRROR does not serve version $VERSION yet"
           fi
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: out/repo
 
+  # Optional: never fails the run. The release mirror above works without Pages.
   pages:
     needs: release
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      PAGES_TOKEN: ${{ secrets.PAGES_TOKEN }}
     steps:
+      # GITHUB_TOKEN cannot create a Pages site; enabling it from here needs a PAGES_TOKEN
+      # secret (fine-grained PAT with Pages and Administration write on this repo).
+      - id: configure
+        uses: actions/configure-pages@v5
+        continue-on-error: true
+        with:
+          enablement: ${{ env.PAGES_TOKEN != '' }}
+          token: ${{ env.PAGES_TOKEN != '' && env.PAGES_TOKEN || github.token }}
+
       - id: deploy
+        if: steps.configure.outcome == 'success'
         uses: actions/deploy-pages@v4
         continue-on-error: true
 
       - if: steps.deploy.outcome != 'success'
         run: |
-          echo "::warning::GitHub Pages deploy failed. Enable Pages (Settings > Pages > Source: GitHub Actions) and re-run this workflow. Until then use https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/apps.json"
+          echo "::warning::GitHub Pages is not enabled, so only the release mirror is live: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/apps.json . To also serve https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/apps.json, set Settings > Pages > Build and deployment > Source to 'GitHub Actions' and re-run this workflow."
