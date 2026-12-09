@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+// End-to-end test in desktop Chrome against the local NOVA stand-in (test/mock-server.js).
+// Remote keys are sent as trusted key events with webOS key codes (BACK = 461, etc.).
+//   CHROME_PATH=/usr/bin/google-chrome node test/e2e.js [--video <dir>] [--shots <dir>]
+'use strict';
+const path = require('path');
+const fs = require('fs');
+const { spawnSync } = require('child_process');
+const { chromium } = require('playwright-core');
+
+const root = path.join(__dirname, '..');
+const PORT = 8123;
+process.env.PORT = String(PORT);
+
+function arg(name) { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; }
+const videoDir = arg('--video');
+const shotsDir = arg('--shots');
+
+const CHROME = process.env.CHROME_PATH || ['/usr/bin/google-chrome', '/usr/local/bin/google-chrome', '/usr/bin/chromium'].find((p) => fs.existsSync(p));
+const KEYS = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13, BACK: 461, GREEN: 404, RED: 403, PLAY: 415, PAUSE: 19 };
+const LABEL = { 37: '\u25C0', 38: '\u25B2', 39: '\u25B6', 40: '\u25BC', 13: 'OK', 461: 'BACK', 404: 'GREEN', 403: 'RED', 415: 'PLAY', 19: 'PAUSE' };
+
+let passed = 0;
+function ok(cond, msg) {
+  if (!cond) throw new Error('Assertion failed: ' + msg);
+  passed++;
+  console.log('  \u2713 ' + msg);
+}
+
+async function main() {
+  const media = spawnSync('bash', [path.join(__dirname, 'make-media.sh')], { stdio: 'inherit' });
+  if (media.status !== 0) throw new Error('could not generate test media');
+  if (!fs.existsSync(path.join(root, 'dist/webOSUserScripts/userScript.js'))) throw new Error('run npm run build first');
+  const server = require('./mock-server');
+
+  const browser = await chromium.launch({
+    executablePath: CHROME,
+    headless: !process.env.HEADED,
+    args: [`--host-resolver-rules=MAP novahd.test 127.0.0.1:${PORT}`, '--autoplay-policy=no-user-gesture-required', '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,HttpsUpgrades'] 
+  });
+  const ctxOpts = { viewport: { width: 1920, height: 1080 } };
+  if (videoDir) ctxOpts.recordVideo = { dir: videoDir, size: { width: 1920, height: 1080 } };
+  const context = await browser.newContext(ctxOpts);
+  await context.route('https://image.tmdb.org/**', (route) => {
+    const name = route.request().url().split('/').pop();
+    route.fulfill({ status: 302, headers: { location: `http://novahd.test/art/${name}` } });
+  });
+  // Key/cursor HUD for recordings; lives on <html> because the app replaces <body>.
+  await context.addInitScript(() => {
+    window.__closed = false;
+    window.close = function () { window.__closed = true; };
+    function hud() {
+      let h = document.getElementById('__hud');
+      if (!h) {
+        h = document.createElement('div');
+        h.id = '__hud';
+        h.style.cssText = 'position:fixed;right:40px;top:40px;z-index:2147483647;font:700 28px Arial;color:#07090f;background:#ffd43b;padding:10px 22px;border-radius:12px;opacity:0;transition:opacity .2s;pointer-events:none';
+        document.documentElement.appendChild(h);
+      }
+      return h;
+    }
+    window.__showKey = function (label) {
+      const h = hud();
+      h.textContent = 'Remote: ' + label;
+      h.style.opacity = '1';
+      clearTimeout(window.__hudT);
+      window.__hudT = setTimeout(() => { h.style.opacity = '0'; }, 700);
+    };
+    window.addEventListener('mousemove', (e) => {
+      let c = document.getElementById('__cursor');
+      if (!c) {
+        c = document.createElement('div');
+        c.id = '__cursor';
+        c.style.cssText = 'position:fixed;z-index:2147483647;width:26px;height:26px;margin:-4px 0 0 -4px;border-radius:50% 50% 50% 0;background:#ff4d6d;border:3px solid #fff;transform:rotate(-45deg);pointer-events:none';
+        document.documentElement.appendChild(c);
+      }
+      c.style.left = e.clientX + 'px';
+      c.style.top = e.clientY + 'px';
+    }, true);
+  });
+
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const cdp = await context.newCDPSession(page);
+
+  async function press(code, wait) {
+    await page.evaluate((l) => window.__showKey && window.__showKey(l), LABEL[code] || String(code)).catch(() => {});
+    await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code });
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: code, nativeVirtualKeyCode: code });
+    await page.waitForTimeout(wait == null ? 350 : wait);
+  }
+  const focused = () => page.evaluate(() => {
+    const f = document.querySelector('.is-focused');
+    return f ? { cls: f.className, text: (f.textContent || '').trim().slice(0, 80) } : null;
+  });
+  const setMode = (q) => page.evaluate((qs) => fetch('/__set?' + qs).then((r) => r.json()), q);
+  const shot = async (name) => { if (shotsDir) { fs.mkdirSync(shotsDir, { recursive: true }); await page.screenshot({ path: path.join(shotsDir, name) }); } };
+
+  console.log('Takeover');
+  await page.goto('http://novahd.test/', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.ntv-row .ntv-card', { timeout: 15000 });
+  await page.waitForTimeout(1200);
+  ok(await page.evaluate(() => !window.__siteBundleRan), 'site bundle and pop-under scripts never execute');
+  ok(await page.title() === 'NOVA', 'document is replaced by the TV UI');
+  ok(await page.evaluate(() => getComputedStyle(document.body).backgroundColor !== 'rgb(255, 0, 0)'), 'site stylesheet removed');
+  ok((await page.$$('.ntv-row')).length >= 4, 'home shows trending + catalogue rows');
+  ok(await page.evaluate(() => window.open('https://ads.example') === null), 'window.open pop-ups are blocked');
+  const vid = await page.evaluate(() => localStorage.getItem('nova_vid'));
+  const stats = await (await fetch(`http://127.0.0.1:${PORT}/__stats`)).json();
+  ok(vid && stats.visitorHeaders.indexOf(vid) >= 0, 'API calls carry the x-nova-visitor id');
+
+  console.log('D-pad navigation');
+  ok(/ntv-tab/.test((await focused()).cls), 'initial focus on the Home tab');
+  await press(KEYS.DOWN);
+  ok(/Play/.test((await focused()).text), 'DOWN moves to the hero Play button');
+  await press(KEYS.DOWN);
+  let f = await focused();
+  ok(/ntv-card/.test(f.cls) && /Avengers/.test(f.text), 'DOWN reaches the first Trending card');
+  await press(KEYS.RIGHT);
+  await press(KEYS.RIGHT);
+  f = await focused();
+  ok(/Project Hail Mary/.test(f.text), 'RIGHT x2 moves along the row');
+  await press(KEYS.DOWN);
+  f = await focused();
+  ok(/ntv-card/.test(f.cls) && !/Project Hail Mary/.test(f.text), 'DOWN moves to the next row');
+  await press(KEYS.UP);
+  ok(/Project Hail Mary/.test((await focused()).text), 'UP returns to the remembered card in the row above');
+  await shot('01-home.png');
+
+  console.log('Detail + BACK');
+  await press(KEYS.ENTER, 900);
+  ok(await page.$eval('.ntv-detail-title', (e) => e.textContent) === 'Project Hail Mary', 'OK opens the title page');
+  ok(/Play/.test((await focused()).text), 'Play button is focused on the title page');
+  await press(KEYS.BACK, 600);
+  ok(!(await page.$('.ntv-detail')), 'BACK closes the title page');
+  ok(/Project Hail Mary/.test((await focused()).text), 'focus restored to the card after BACK');
+
+  console.log('Search (GREEN key + on-screen typing)');
+  await press(KEYS.GREEN, 500);
+  ok(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ntv-input')), 'GREEN opens Search with the input focused');
+  await page.keyboard.type('dune', { delay: 60 });
+  await page.waitForSelector('.ntv-search .ntv-card', { timeout: 5000 });
+  ok(/Dune: Part Two/.test(await page.$eval('.ntv-search .ntv-grid', (e) => e.textContent)), 'search results come from /api/search');
+  await press(KEYS.DOWN);
+  await press(KEYS.DOWN);
+  ok(/Dune/.test((await focused()).text), 'DOWN leaves the input and reaches the result');
+  await press(KEYS.BACK, 400);
+  ok(await page.$eval('.ntv-tab.is-active', (e) => e.textContent) === 'Home', 'BACK from a tab returns to Home');
+
+  console.log('Magic Remote pointer');
+  const cardBox = await (await page.$$('.ntv-row .ntv-card'))[1].boundingBox();
+  await page.mouse.move(cardBox.x + 40, cardBox.y + 60, { steps: 12 });
+  await page.waitForTimeout(300);
+  ok(/ntv-card/.test((await focused()).cls), 'pointer hover focuses the card');
+  await page.mouse.click(cardBox.x + 40, cardBox.y + 60);
+  await page.waitForSelector('.ntv-detail', { timeout: 5000 });
+  ok(true, 'pointer click opens the title page');
+  await press(KEYS.BACK, 500);
+
+  console.log('Series: seasons, episodes, HLS playback (PNG-wrapped segments)');
+  await setMode('sources=hls');
+  await press(KEYS.RED, 400);
+  await page.evaluate(() => { document.querySelector('.ntv-body').scrollTop = 0; });
+  // Navigate to "Top rated series" row with the remote.
+  let guard = 0;
+  while (!/Breaking Bad/.test((await focused()).text) && guard++ < 12) await press(KEYS.DOWN, 250);
+  ok(/Breaking Bad/.test((await focused()).text), 'reached a series card with DOWN');
+  await press(KEYS.ENTER, 1000);
+  ok((await page.$$('.ntv-season-tabs .ntv-chip')).length === 3, 'season tabs rendered');
+  ok((await page.$$('.ntv-episode')).length === 6, 'episodes rendered');
+  await press(KEYS.DOWN);
+  await press(KEYS.RIGHT);
+  await press(KEYS.ENTER, 500);
+  ok(/Season 2/.test(await page.$eval('.ntv-season-tabs .is-active', (e) => e.textContent)), 'season 2 selected');
+  ok(/2\.1/.test(await page.$eval('.ntv-episode', (e) => e.textContent)), 'episode list switched to season 2');
+  await press(KEYS.DOWN);
+  await press(KEYS.DOWN);
+  ok(/2\.2/.test((await focused()).text), 'focused episode 2.2');
+  await shot('02-series-detail.png');
+  await press(KEYS.ENTER, 500);
+  await page.waitForFunction(() => { const v = document.querySelector('.ntv-video'); return v && v.currentTime > 2; }, null, { timeout: 25000 });
+  ok(true, 'HLS episode plays through hls.js with PNG segment unwrapping');
+  ok(/Falcon/.test(await page.$eval('.ntv-osd-src', (e) => e.textContent)), 'OSD shows the source name');
+  await page.waitForFunction(() => !document.querySelector('.ntv-osd').classList.contains('is-visible'), null, { timeout: 8000 });
+  ok(true, 'OSD auto-hides during playback');
+  await press(KEYS.DOWN);
+  ok((await focused()).cls.indexOf('ntv-osd-bar') >= 0, 'DOWN in playback shows the OSD on the progress bar');
+  await press(KEYS.DOWN);
+  guard = 0;
+  while (!/Subtitles/.test((await focused()).text) && guard++ < 8) await press(KEYS.RIGHT, 200);
+  ok(/Subtitles/.test((await focused()).text), 'reached the Subtitles control');
+  await press(KEYS.ENTER, 400);
+  ok(/Off/.test((await focused()).text), 'subtitle menu opens with "Off" selected');
+  await press(KEYS.DOWN);
+  await press(KEYS.ENTER, 1200);
+  ok(/Subtitles render/.test(await page.$eval('.ntv-subs', (e) => e.textContent)), 'English subtitles (WebVTT via XHR) are rendered');
+  await press(KEYS.BACK, 400);
+  ok(!(await page.$eval('.ntv-osd', (e) => e.classList.contains('is-visible'))) && !!(await page.$('.ntv-player')), 'BACK while playing hides the OSD (stays in the player)');
+  await press(KEYS.ENTER, 500);
+  ok(await page.$eval('.ntv-video', (v) => v.paused), 'OK pauses');
+  ok(await page.$eval('.ntv-osd', (e) => e.classList.contains('is-visible')), 'OSD visible while paused');
+  await shot('03-player.png');
+  const t0 = await page.$eval('.ntv-video', (v) => v.currentTime);
+  await press(KEYS.LEFT, 400);
+  const t1 = await page.$eval('.ntv-video', (v) => v.currentTime);
+  ok(t0 - t1 > 8 || (t0 < 10 && t1 < 0.5), 'LEFT on the progress bar seeks back 10 s (' + t0.toFixed(1) + ' -> ' + t1.toFixed(1) + ')');
+  await press(KEYS.PLAY, 800);
+  ok(!(await page.$eval('.ntv-video', (v) => v.paused)), 'PLAY media key resumes');
+  await press(KEYS.BACK, 300);
+  await press(KEYS.BACK, 800);
+  ok(!!(await page.$('.ntv-detail')) && !(await page.$('.ntv-player')), 'BACK leaves the player to the series page');
+  const prog = await page.evaluate(() => JSON.parse(localStorage.getItem('ntv_progress') || '{}')['show:2000:2:2']);
+  ok(prog && prog.t >= 0 && prog.d > 20, 'watch progress saved for S2E2 (' + (prog && prog.t) + 's)');
+  ok(await page.evaluate(() => JSON.parse(localStorage.getItem('ntv_lastep'))['2000'].episode === 2), 'last watched episode remembered for the series');
+
+  console.log('Source failover');
+  await setMode('sources=failover');
+  await press(KEYS.BACK, 500);
+  await page.evaluate(() => { document.querySelector('.ntv-body').scrollTop = 0; });
+  await press(KEYS.RED, 300);
+  await press(KEYS.DOWN, 300);
+  await press(KEYS.ENTER, 400);
+  await page.waitForFunction(() => { const v = document.querySelector('.ntv-video'); return v && v.currentTime > 1.5; }, null, { timeout: 30000 });
+  ok(/Wolf/.test(await page.$eval('.ntv-osd-src', (e) => e.textContent)), 'broken source skipped, progressive MP4 source plays');
+  await press(KEYS.BACK, 300);
+  await press(KEYS.BACK, 600);
+
+  console.log('Exit');
+  await press(KEYS.RED, 300);
+  await press(KEYS.BACK, 300);
+  ok(await page.$eval('#ntv-toast', (e) => /again to exit/.test(e.textContent)), 'first BACK on Home asks to confirm exit');
+  await press(KEYS.BACK, 300);
+  ok(await page.evaluate(() => window.__closed), 'second BACK closes the app');
+
+  ok(errors.length === 0, 'no uncaught page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  await context.close();
+  await browser.close();
+  server.close();
+  console.log(`\n${passed} checks passed`);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

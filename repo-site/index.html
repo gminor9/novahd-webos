@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOVA for webOS - Homebrew Channel repository</title>
+  <style>
+    body { margin: 0; font: 17px/1.6 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: #07090f; color: #e9edf5; }
+    main { max-width: 760px; margin: 0 auto; padding: 48px 24px; }
+    img { width: 96px; height: 96px; }
+    code { background: #151b2b; padding: 3px 8px; border-radius: 6px; word-break: break-all; }
+    a { color: #a8c4ff; }
+    li { margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="icon.png" alt="">
+    <h1>NOVA for webOS</h1>
+    <p>A Homebrew Channel repository for the NOVA (novahd.cc) TV app for LG webOS.</p>
+    <h2>Install</h2>
+    <ol>
+      <li>Open <strong>Homebrew Channel</strong> on the TV and go to <strong>Settings</strong>.</li>
+      <li>Choose <strong>Add repository</strong> and enter:<br><code id="repo-url">https://gminor9.github.io/novahd-webos/apps.json</code></li>
+      <li>Go back to the app list, open <strong>NOVA</strong> and press <strong>Install</strong>.</li>
+    </ol>
+    <p>Source, manual install steps and limitations: <a href="https://github.com/gminor9/novahd-webos">github.com/gminor9/novahd-webos</a>.</p>
+  </main>
+  <script>
+    document.getElementById('repo-url').textContent = location.origin + location.pathname.replace(/[^/]*$/, '') + 'apps.json';
+  </script>
+</body>
+</html>

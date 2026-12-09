@@ -1,0 +1,20 @@
+{
+  "name": "novahd-webos",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NOVA (novahd.cc) for LG webOS TVs, installable from Homebrew Channel",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "package": "node scripts/build.js && node scripts/package.js",
+    "repo": "node scripts/gen-repo.js",
+    "check": "node scripts/check-es5.js",
+    "test": "node scripts/build.js && node scripts/check-es5.js && node test/e2e.js"
+  },
+  "devDependencies": {
+    "@webos-tools/cli": "^3.2.6",
+    "acorn": "^8.19.0",
+    "hls.js": "1.5",
+    "playwright-core": "1.49"
+  }
+}
